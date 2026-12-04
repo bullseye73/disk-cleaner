@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   dfRecord, duRecord, lastDuAt, latestDuEntries, dropPaths, nextSelection, badgeText,
-  trayOptions, permissionPlan, isCompactDue, renderKey, withUsageError, USAGE_ERROR_TEXT, trashCandidates,
+  trayOptions, permissionPlan, isCompactDue, renderKey, withUsageError, USAGE_ERROR_TEXT, trashCandidates, dedupe,
 } from '../src/app/logic.js';
 
 const usage = { totalBytes: 100, usedBytes: 75, availBytes: 25, percent: 75 };
@@ -169,4 +169,22 @@ test('shouldScanOnOpen: 스캔 중이 아니고 마지막 du 활동이 1시간�
   assert.equal(shouldScanOnOpen({ lastActivity: 0, now: H, scanning: false }), false);
   assert.equal(shouldScanOnOpen({ lastActivity: 0, now: H + 1, scanning: false }), true);
   assert.equal(shouldScanOnOpen({ lastActivity: null, now: 0, scanning: true }), false);
+});
+
+test('trayOptions: quit 항목은 onQuit을 부른다', () => {
+  let quit = 0;
+  const vm = { trayTitle: '94%', trayMenu: [{ label: '앱 열기', action: 'open' }, { label: '종료', action: 'quit' }] };
+  const o = trayOptions(vm, 'data:icon', { onOpen: () => {}, onQuit: () => quit++ });
+  assert.equal(o.menu[1].enabled, true);
+  o.menu[1].click();
+  assert.equal(quit, 1);
+});
+
+test('dedupe.reset: 같은 값도 다시 부른다', async () => {
+  const seen = [];
+  const f = dedupe(async (v) => seen.push(v));
+  await f(1); await f(1);
+  f.reset();
+  await f(1);
+  assert.deepEqual(seen, [1, 1]);
 });

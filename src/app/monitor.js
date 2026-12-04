@@ -2,6 +2,7 @@
 import { evaluateAlerts, nextIntervalMs, isDuScanDue } from '../core/alerts.js';
 import { findGrowth, detectSpike, pruneHistory } from '../core/growth.js';
 import { classify } from '../core/rules.js';
+import { applyMinSize, DEFAULT_MIN_BYTES } from '../core/threshold.js';
 import { addExclusion, removeExclusion } from '../core/paths.js';
 import { buildViewModel } from '../ui/view-model.js';
 import {
@@ -15,9 +16,9 @@ export const EXCLUSIONS_BROKEN_TEXT =
 const warn = (what) => (e) => console.warn(`[disk-cleaner] ${what}: ${e?.message ?? e}`);
 
 export function createMonitor({
-  home, rules, exclusions: initialExclusions, exclusionsBroken = false, store, scanner,
+  home, rules, minBytes = DEFAULT_MIN_BYTES, exclusions: initialExclusions, exclusionsBroken = false, store, scanner,
   resolveExclusions = async (list) => list, // 예외 + realpath 결과. 저장은 입력한 경로로 한다.
-  notify, setTray, setBadge, view, trash, reveal,
+  notify, setTray, setBadge, view, trash, reveal, onQuit = () => {},
   now = () => Date.now(), schedule = (fn, ms) => setTimeout(fn, ms),
 }) {
   const s = {
@@ -27,6 +28,8 @@ export function createMonitor({
     exclusions: initialExclusions, checkExclusions: initialExclusions, exclusionsBroken: Boolean(exclusionsBroken), lastResult: null, lastCompactAt: null, scanning: false, trashing: false,
     lastDuAttemptAt: null, // 실패한 du도 포함: 실패해도 매 tick 다시 돌지 않게 한다.
     launchPending: true, // 이번 실행에서 처음 성공한 df가 "실행 시 알림"으로 판단된다.
+    minBytes, hidden: { count: 0, bytes: 0 }, // 최소 크기 기준과 그 때문에 숨긴 후보
+    stopped: false, // 종료를 눌러 감시를 멈췄다: 확인·스캔 결과를 반영하지 않는다.
   };
   const duActivity = () => lastDuActivity(s.history, s.lastDuAttemptAt);
   let renderedKey = null;
@@ -34,12 +37,16 @@ export function createMonitor({
   function recompute() {
     const trashed = s.trashed.map((x) => x.path);
     const growth = dropPaths(findGrowth(s.history, now()), trashed);
-    const next = classify({ entries: dropPaths(s.entries, trashed), growth, rules, exclusions: s.checkExclusions, home, exclusionsBroken: s.exclusionsBroken });
+    const classified = classify({ entries: dropPaths(s.entries, trashed), growth, rules, exclusions: s.checkExclusions, home, exclusionsBroken: s.exclusionsBroken });
+    // 기준 미만은 여기서 빼므로 선택·합계·휴지통 이동 대상에도 들어가지 않는다.
+    const { candidates: next, hidden } = applyMinSize(classified, s.minBytes);
+    s.hidden = hidden;
     s.selection = nextSelection(s.selection, s.candidates, next);
     s.candidates = next;
   }
 
   function refresh() {
+    if (s.stopped) return;
     const vm = withUsageError(buildViewModel({ ...s, home, now: now() }), s.usageFailed);
     const key = renderKey(s);
     if (key !== renderedKey) {
@@ -81,7 +88,7 @@ export function createMonitor({
   }
 
   async function scan() {
-    if (s.scanning) return;
+    if (s.scanning || s.stopped) return;
     s.scanning = true;
     const startedAt = now();
     s.lastDuAttemptAt = startedAt;
@@ -113,6 +120,7 @@ export function createMonitor({
   const scheduleTick = () => schedule(tick, nextIntervalMs(s.usage?.percent ?? 0));
 
   async function tick() {
+    if (s.stopped) return; // 멈춘 동안에는 다시 예약하지 않는다. resume()이 다시 시작한다.
     try {
       await sampleUsage();
       maybeCompact();
@@ -122,7 +130,7 @@ export function createMonitor({
     } catch (e) {
       warn('tick')(e);
     } finally {
-      scheduleTick();
+      if (!s.stopped) scheduleTick();
     }
   }
 
@@ -159,6 +167,13 @@ export function createMonitor({
     onAddExclusion: (path) => updateExclusions(addExclusion(s.exclusions, path, home)),
     onRemoveExclusion: (path) => updateExclusions(removeExclusion(s.exclusions, path, home)),
     onRescan: () => scan(),
+    onQuit: () => onQuit(),
+    async onMinSize(bytes) {
+      s.minBytes = bytes;
+      recompute();
+      refresh();
+      await store.saveSettings({ minBytes: bytes }).catch(warn('설정 저장'));
+    },
     async onTrash() {
       if (s.trashing) return;
       // 예외 목록을 읽지 못했으면 무엇이 보호 대상인지 모르므로 아무것도 옮기지 않는다(fail closed).
@@ -200,5 +215,16 @@ export function createMonitor({
     if (shouldScanOnOpen({ lastActivity: duActivity(), now: now(), scanning: s.scanning })) await scan();
   }
 
-  return { start, handlers, onWindowOpen, refresh };
+  // 종료: 감시를 멈춘다(돌고 있는 du는 끝나도 반영하지 않는다).
+  function stop() { s.stopped = true; }
+
+  // 다시 시작: 화면을 처음부터 그리고 바로 한 번 확인한 뒤 예약을 이어 간다.
+  async function resume() {
+    if (!s.stopped) return;
+    s.stopped = false;
+    renderedKey = null;
+    await tick();
+  }
+
+  return { start, handlers, onWindowOpen, refresh, stop, resume };
 }

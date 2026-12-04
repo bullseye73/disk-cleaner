@@ -109,7 +109,7 @@ function createNotice(desktop, onPlan) {
 function createView(root, notice, setNotice) {
   let busy = false;
   const applyBusy = () => {
-    const b = root.querySelector('[data-region="header"] .ghost');
+    const b = root.querySelector('[data-region="header"] .rescan');
     if (b) { b.disabled = busy; b.textContent = busy ? '스캔 중…' : '다시 스캔'; }
   };
   return {
@@ -142,7 +142,7 @@ export async function boot(root, { defaultRules }) {
   gate(root, { title: 'Disk Cleaner', lines: ['디스크 사용량을 확인하는 중…'] });
   const store = createStore({ fs: desktop.fs, home, defaultRules });
   const scanner = createScanner({ childProcess: desktop.childProcess, fs: desktop.fs, home });
-  const [rules, ex] = await Promise.all([store.loadRules(), store.loadExclusions()]);
+  const [rules, ex, settings] = await Promise.all([store.loadRules(), store.loadExclusions(), store.loadSettings()]);
   // 알림·메뉴바는 나중에 허용될 수 있으므로 현재 상태를 담아 두고 호출할 때 확인한다.
   const features = { notifications: plan.notifications, menuBar: plan.menuBar };
   let trayIcon = null;
@@ -152,7 +152,7 @@ export async function boot(root, { defaultRules }) {
     monitor?.onWindowOpen().catch(warn('창 열기 스캔'));
   };
   // dedupe는 성공한 호출만 기억하므로 실패한 tray.set·setBadge는 다음 갱신 때 다시 시도된다.
-  const setTray = dedupe((vm) => desktop.tray.set(trayOptions(vm, trayIcon ??= drawTrayIcon(), { onOpen: openWindow })),
+  const setTray = dedupe((vm) => desktop.tray.set(trayOptions(vm, trayIcon ??= drawTrayIcon(), { onOpen: openWindow, onQuit: () => quit() })),
     (vm) => JSON.stringify([vm.trayTitle, vm.trayMenu]));
   const setBadge = dedupe((text) => desktop.app.dock.setBadge(text), String);
   const notice = createNotice(desktop, (next) => {
@@ -161,8 +161,24 @@ export async function boot(root, { defaultRules }) {
   });
   notice.update(plan);
 
+  // 종료: desktop API에는 앱을 끝내는 호출이 없다. 감시를 멈추고 메뉴바·배지를 지운 뒤 창 닫기를 시도한다.
+  // 창이 남아 있으면(닫기가 막힌 경우) 창을 보이고 Cmd+Q 안내와 다시 시작 버튼을 띄운다.
+  const quit = async () => {
+    monitor?.stop();
+    await attempt('tray.remove', () => desktop.tray.remove());
+    setTray.reset();
+    await attempt('dock.setBadge', () => desktop.app.dock.setBadge(''));
+    setBadge.reset();
+    try { window.close(); } catch (e) { warn('window.close')(e); }
+    setTimeout(() => {
+      attempt('window.show', () => desktop.window.show());
+      gate(root, { title: '모니터링을 멈췄습니다', lines: ['Cmd+Q로 앱을 완전히 종료하세요.'],
+        buttons: [{ label: '다시 시작', primary: true, onClick: () => monitor.resume().catch(warn('다시 시작')) }] });
+    }, 500);
+  };
+
   monitor = createMonitor({
-    home, rules, exclusions: ex.paths, exclusionsBroken: ex.broken, store, scanner,
+    home, rules, minBytes: settings.minBytes, exclusions: ex.paths, exclusionsBroken: ex.broken, store, scanner,
     resolveExclusions: (list) => expandExclusions(list, { fs: desktop.fs, home }),
     notify: (body) => { if (features.notifications) attempt('notification.show', () => desktop.notification.show({ body })); },
     setTray: (vm) => { if (features.menuBar) attempt('tray.set', () => setTray(vm)); },
@@ -170,6 +186,7 @@ export async function boot(root, { defaultRules }) {
     view: createView(root, notice.el, notice.setMessage),
     trash: (candidates, opts) => trashSelected(candidates, { shell: desktop.shell, fs: desktop.fs, ...opts }),
     reveal: (path) => attempt('showItemInFolder', () => desktop.shell.showItemInFolder(path)),
+    onQuit: () => quit(),
   });
   await monitor.start();
 }

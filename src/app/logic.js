@@ -48,15 +48,18 @@ export function nextSelection(prevSelection, prevCandidates, nextCandidates) {
 
 export const badgeText = (percent) => (Number.isFinite(percent) && percent >= 90 ? `${percent}%` : '');
 
-export function trayOptions(vm, icon, { onOpen }) {
+const TRAY_ACTIONS = { open: 'onOpen', quit: 'onQuit' };
+
+export function trayOptions(vm, icon, handlers) {
   return {
     icon,
     iconIsTemplate: true,
     title: vm.trayTitle,
     toolTip: 'Disk Cleaner',
-    menu: vm.trayMenu.map((m) => (m.action === 'open'
-      ? { label: m.label, enabled: true, click: onOpen }
-      : { label: m.label, enabled: false })),
+    menu: vm.trayMenu.map((m) => {
+      const click = handlers[TRAY_ACTIONS[m.action]];
+      return click ? { label: m.label, enabled: true, click } : { label: m.label, enabled: false };
+    }),
   };
 }
 
@@ -84,11 +87,13 @@ export function permissionPlan(states) {
 export const isCompactDue = (lastAt, now) => lastAt == null || now - lastAt >= DAY_MS;
 
 // 전체 다시 그리기가 필요한지 판단하는 키. df 갱신(usage·history)은 포함하지 않는다.
-export const renderKey = ({ candidates, selection, exclusions, lastResult }) => JSON.stringify([
+export const renderKey = ({ candidates, selection, exclusions, lastResult, minBytes = null, hidden = null }) => JSON.stringify([
   allOf(candidates).map((c) => [c.path, c.bytes, c.growthBytes ?? null, c.locked, c.tier]),
   [...selection].sort(),
   exclusions,
   lastResult,
+  minBytes,
+  hidden,
 ]);
 
 export const withUsageError = (vm, failed) =>
@@ -102,7 +107,7 @@ export const trashCandidates = (candidates, selection) =>
 export function dedupe(fn, keyOf = JSON.stringify) {
   let last;
   let pending; // 진행 중인 호출의 키: 끝나기 전에 같은 값이 와도 다시 부르지 않는다.
-  return async (value) => {
+  const call = async (value) => {
     const k = keyOf(value);
     if (k === last || k === pending) return;
     pending = k;
@@ -113,4 +118,7 @@ export function dedupe(fn, keyOf = JSON.stringify) {
       if (pending === k) pending = undefined;
     }
   };
+  // 바깥에서 대상이 지워졌을 때(예: tray.remove) 다음 호출이 다시 그리도록 기억을 지운다.
+  call.reset = () => { last = undefined; pending = undefined; };
+  return call;
 }

@@ -1,5 +1,6 @@
 import { formatBytes } from '../core/format.js';
 import { lockedExclusions, normalizePath, pathKey, isUnder } from '../core/paths.js';
+import { MIN_SIZE_OPTIONS, DEFAULT_MIN_BYTES, minSizeLabel } from '../core/threshold.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const MAX_POINTS = 288;
@@ -45,7 +46,14 @@ function resultText(result, home) {
   return lines.join('\n');
 }
 
-export function buildViewModel({ exclusionsBroken = false, usage, history = [], candidates, selection, exclusions = [], lastResult = null, home, now = Date.now() }) {
+function minSizeView(minBytes, hidden) {
+  return {
+    options: MIN_SIZE_OPTIONS.map((o) => ({ ...o, selected: o.bytes === minBytes })),
+    hiddenText: hidden?.count ? `${minSizeLabel(minBytes)} 미만 ${hidden.count}개(${formatBytes(hidden.bytes)}) 숨김` : null,
+  };
+}
+
+export function buildViewModel({ exclusionsBroken = false, minBytes = DEFAULT_MIN_BYTES, hidden = null, usage, history = [], candidates, selection, exclusions = [], lastResult = null, home, now = Date.now() }) {
   const percent = usage ? usage.percent : null;
   const header = {
     percentText: usage ? `${percent}%` : '—',
@@ -65,6 +73,7 @@ export function buildViewModel({ exclusionsBroken = false, usage, history = [], 
   trayMenu.push({ label: `정리 가능 ${formatBytes(safeSum)}`, action: 'none' });
   if (grown) trayMenu.push({ label: `${displayPath(grown.path, home)} +${formatBytes(grown.growthBytes)}`, action: 'none' });
   trayMenu.push({ label: '앱 열기', action: 'open' });
+  trayMenu.push({ label: '종료', action: 'quit' });
 
   const locked = new Set(lockedExclusions(home).map((p) => pathKey(normalizePath(p, home))));
   return {
@@ -77,6 +86,7 @@ export function buildViewModel({ exclusionsBroken = false, usage, history = [], 
     trayTitle: usage ? `${percent}%` : '—',
     trayMenu,
     resultText: resultText(lastResult, home),
+    minSize: minSizeView(minBytes, hidden),
     exclusions: exclusions.map((p) => ({ path: p, display: displayPath(p, home), locked: locked.has(pathKey(normalizePath(p, home))) })),
   };
 }

@@ -11,8 +11,8 @@ const RULES = { rules: [{ pattern: '~/.npm/_cacache', tier: 'safe', label: 'npm 
 const NOW = 1_800_000_000_000;
 const usageAt = (percent) => ({ totalBytes: 100 * GiB, usedBytes: percent * GiB, availBytes: (100 - percent) * GiB, percent });
 
-function setup({ measure, rules = RULES, resolveExclusions, exclusionsBroken, saveExclusionsError, usages = [usageAt(94)], history = [], state = initialAlertState(), entries = [{ path: NPM, bytes: 2 * GiB }], trashResult, measureError, clock = { t: NOW } } = {}) {
-  const calls = { notify: [], full: [], live: [], tray: [], badge: [], measure: 0, readUsage: 0, saveState: [], saveExclusions: [], append: [], compact: 0, trash: [], scheduled: [], notice: [] };
+function setup({ minBytes, measure, rules = RULES, resolveExclusions, exclusionsBroken, saveExclusionsError, usages = [usageAt(94)], history = [], state = initialAlertState(), entries = [{ path: NPM, bytes: 2 * GiB }], trashResult, measureError, clock = { t: NOW } } = {}) {
+  const calls = { notify: [], full: [], live: [], tray: [], badge: [], measure: 0, readUsage: 0, saveState: [], saveExclusions: [], saveSettings: [], append: [], compact: 0, trash: [], scheduled: [], notice: [] };
   const queue = [...usages];
   const scanner = {
     async readUsage() { calls.readUsage++; const u = queue.length > 1 ? queue.shift() : queue[0]; if (u instanceof Error) throw u; return u; },
@@ -24,10 +24,11 @@ function setup({ measure, rules = RULES, resolveExclusions, exclusionsBroken, sa
     async appendRecord(r) { calls.append.push(r); },
     async compactHistory() { calls.compact++; },
     async saveState(s) { calls.saveState.push(s); },
+    async saveSettings(v) { calls.saveSettings.push(v); },
     async saveExclusions(l, o) { calls.saveExclusions.push(l); calls.saveOpts = [...(calls.saveOpts ?? []), o]; if (saveExclusionsError) throw saveExclusionsError; },
   };
   const m = createMonitor({
-    home: HOME, rules, exclusions: [], exclusionsBroken, resolveExclusions, store, scanner,
+    home: HOME, rules, minBytes, exclusions: [], exclusionsBroken, resolveExclusions, store, scanner,
     notify: (b) => calls.notify.push(b),
     setTray: (vm) => calls.tray.push(vm.trayTitle),
     setBadge: (t) => calls.badge.push(t),
@@ -257,4 +258,64 @@ test('예외 파일이 깨졌으면 휴지통 이동을 막고(아무것도 옮�
   assert.equal(calls.trash.length, 1);
   await lastFull(calls).handlers.onAddExclusion('~/y');
   assert.deepEqual(calls.saveOpts.at(-1), { backupBroken: false });
+});
+
+const MiB = 1024 ** 2;
+const SMALL = `${HOME}/.npm/_small`;
+const TWO_RULES = { rules: [...RULES.rules, { pattern: '~/.npm/_small', tier: 'safe', label: '작은 캐시' }] };
+const twoEntries = [{ path: NPM, bytes: 2 * GiB }, { path: SMALL, bytes: 600 * MiB }];
+
+test('최소 크기: 기준 미만은 목록·선택·휴지통 대상에서 빠지고 숨김 안내가 나온다', async () => {
+  const { m, calls } = setup({ minBytes: GiB, rules: TWO_RULES, entries: twoEntries });
+  await m.start();
+  const vm = lastFull(calls).vm;
+  assert.deepEqual(vm.recommended.map((c) => c.path), [NPM]);
+  assert.equal(vm.minSize.hiddenText, '1GB 미만 1개(600MB) 숨김');
+  await lastFull(calls).handlers.onTrash();
+  assert.deepEqual(calls.trash[0].cands.map((c) => c.path), [NPM]);
+});
+
+test('최소 크기 변경: 저장하고 다시 분류한다', async () => {
+  const { m, calls } = setup({ minBytes: GiB, rules: TWO_RULES, entries: twoEntries });
+  await m.start();
+  await lastFull(calls).handlers.onMinSize(100 * MiB);
+  assert.deepEqual(calls.saveSettings, [{ minBytes: 100 * MiB }]);
+  const vm = lastFull(calls).vm;
+  assert.deepEqual(vm.recommended.map((c) => c.path).sort(), [SMALL, NPM].sort());
+  assert.equal(vm.minSize.hiddenText, null);
+  await lastFull(calls).handlers.onMinSize(5 * GiB);
+  assert.equal(lastFull(calls).vm.recommended.length, 0);
+  assert.equal(lastFull(calls).vm.buttonLabel, '선택한 항목 없음');
+});
+
+test('stop: 예약된 확인이 아무것도 하지 않고 다시 예약하지 않는다, resume은 다시 확인한다', async () => {
+  const { m, calls } = setup({ usages: [usageAt(80)] });
+  await m.start();
+  const pending = calls.scheduled.at(-1);
+  const reads = calls.readUsage, scheduled = calls.scheduled.length, trays = calls.tray.length;
+  m.stop();
+  await pending.fn();
+  assert.equal(calls.readUsage, reads);
+  assert.equal(calls.scheduled.length, scheduled);
+  await lastFull(calls).handlers.onRescan();
+  assert.equal(calls.tray.length, trays);
+  await m.resume();
+  assert.equal(calls.readUsage, reads + 1);
+  assert.equal(calls.scheduled.length, scheduled + 1);
+  assert.ok(calls.tray.length > trays);
+});
+
+test('stop: 멈추기 전에 시작한 스캔이 끝나도 다시 그리지 않는다', async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const history = [{ t: NOW - 3600e3, kind: 'du', entries: [{ path: NPM, bytes: GiB }] }];
+  const { m, calls } = setup({ history, measure: async () => { await gate; return { entries: [{ path: NPM, bytes: 3 * GiB }] }; } });
+  await m.start();
+  const p = lastFull(calls).handlers.onRescan();
+  m.stop();
+  const fulls = calls.full.length, trays = calls.tray.length;
+  release();
+  await p;
+  assert.equal(calls.full.length, fulls);
+  assert.equal(calls.tray.length, trays);
 });

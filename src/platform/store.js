@@ -1,6 +1,7 @@
 import { normalizePath, lockedExclusions, pathKey } from '../core/paths.js';
 import { pruneHistory } from '../core/growth.js';
 import { initialAlertState } from '../core/alerts.js';
+import { normalizeMinBytes } from '../core/threshold.js';
 
 const isMissing = (e) => e?.code === 'ENOENT' || /^ENOENT/.test(String(e?.message ?? e));
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -169,5 +170,13 @@ export function createStore({ fs, home, defaultRules, now = () => Date.now() }) 
 
   const saveState = (state) => writeJson('state.json', state);
 
-  return { loadRules, loadExclusions, saveExclusions, loadHistory, appendRecord, compactHistory, loadState, saveState };
+  // 화면 설정. 지금은 최소 크기 기준 하나. 잘못된 값은 기본값으로 바꾼다.
+  async function loadSettings() {
+    const r = await readJson('settings.json', isObject);
+    return { minBytes: normalizeMinBytes(r.value?.minBytes) };
+  }
+
+  const saveSettings = ({ minBytes }) => writeJson('settings.json', { minBytes: normalizeMinBytes(minBytes) });
+
+  return { loadRules, loadExclusions, saveExclusions, loadHistory, appendRecord, compactHistory, loadState, saveState, loadSettings, saveSettings };
 }

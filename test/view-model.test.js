@@ -51,9 +51,9 @@ test('트레이 메뉴', () => {
   assert.equal(labels[0], '94% · 여유 13.0GB');
   assert.equal(labels[1], '정리 가능 2.0GB');
   assert.equal(labels[2], '~/.hermes +3.9GB');
-  assert.deepEqual(vm.trayMenu.at(-1), { label: '앱 열기', action: 'open' });
+  assert.deepEqual(vm.trayMenu.slice(-2), [{ label: '앱 열기', action: 'open' }, { label: '종료', action: 'quit' }]);
   const none = buildViewModel(base());
-  assert.equal(none.trayMenu.length, 3);
+  assert.equal(none.trayMenu.length, 4);
 });
 test('결과 문구', () => {
   assert.equal(buildViewModel(base()).resultText, null);
@@ -81,4 +81,15 @@ test('선택 합계: 다른 선택 항목 안에 있는 경로는 두 번 세지
   const rev = [cand('/Users/me/Library/Caches', 3 * GiB, { tier: 'review' }), cand('/Users/me/Library/Caches2', 0.5 * GiB, { tier: 'review' })];
   const vm = buildViewModel(base({ candidates: { recommended: rec, review: rev }, selection: new Set([...rec, ...rev].map((c) => c.path)) }));
   assert.equal(vm.buttonLabel, '4개 · 4.0GB 휴지통으로');
+});
+
+test('최소 크기: 선택지와 선택 상태, 숨긴 항목 안내', () => {
+  const MiB = 1024 ** 2;
+  const vm = buildViewModel(base({ minBytes: GiB, hidden: { count: 12, bytes: 1.3 * GiB } }));
+  assert.deepEqual(vm.minSize.options.map((o) => [o.label, o.selected]), [['100MB', false], ['500MB', false], ['1GB', true], ['5GB', false]]);
+  assert.equal(vm.minSize.options[2].bytes, GiB);
+  assert.equal(vm.minSize.hiddenText, '1GB 미만 12개(1.3GB) 숨김');
+  const none = buildViewModel(base());
+  assert.equal(none.minSize.hiddenText, null);
+  assert.equal(none.minSize.options.find((o) => o.selected).bytes, 500 * MiB);
 });

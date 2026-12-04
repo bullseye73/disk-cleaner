@@ -25,6 +25,7 @@ button { cursor: pointer; }
 .head .big { font-size: 34px; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; grid-row: span 1; }
 .head.level-ok .big { color: var(--ok); } .head.level-warn .big { color: var(--warn); } .head.level-danger .big { color: var(--danger); }
 .meta { display: flex; flex-direction: column; } .meta .title { color: var(--muted); font-size: 12px; } .meta .free { font-weight: 600; }
+.head-actions { display: flex; gap: 6px; }
 .meter { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; margin-top: 8px; }
 .meter i { display: block; height: 100%; background: var(--ok); transition: width .3s; }
 .level-warn .meter i { background: var(--warn); } .level-danger .meter i { background: var(--danger); }
@@ -59,6 +60,14 @@ button { cursor: pointer; }
 .menu { position: absolute; right: 0; top: 100%; z-index: 5; min-width: 130px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); padding: 4px; }
 .menu-item { display: block; width: 100%; text-align: left; background: none; border: 0; border-radius: 5px; padding: 6px 8px; }
 .menu-item:hover { background: var(--hover); }
+.min-size { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 4px 0 6px; }
+.min-label { color: var(--muted); font-size: 12px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--surface); }
+.seg button { background: none; border: 0; padding: 3px 9px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button.on { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.seg button:not(.on):hover { background: var(--hover); }
+.hidden-note { color: var(--muted); font-size: 11.5px; }
 .empty-note { color: var(--muted); text-align: center; margin: 24px 0; }
 .result { white-space: pre-wrap; font: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 0 0 12px; }
 

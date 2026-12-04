@@ -226,3 +226,15 @@ test('rules.json의 잘못된 규칙은 한 번 경고하고 빼고, 나머지�
   await store.loadRules();
   assert.equal(warns.length, 1);
 }));
+
+test('설정: 없거나 깨졌거나 선택지 밖이면 기본 최소 크기, 저장 후 다시 읽는다', quiet(async () => {
+  const { DEFAULT_MIN_BYTES } = await import('../src/core/threshold.js');
+  const GB = 1024 ** 3;
+  assert.deepEqual(await mk().store.loadSettings(), { minBytes: DEFAULT_MIN_BYTES });
+  assert.deepEqual(await mk({ [`${dir}/settings.json`]: '{bad' }).store.loadSettings(), { minBytes: DEFAULT_MIN_BYTES });
+  assert.deepEqual(await mk({ [`${dir}/settings.json`]: '{"minBytes":7}' }).store.loadSettings(), { minBytes: DEFAULT_MIN_BYTES });
+  const { fs, store } = mk();
+  await store.saveSettings({ minBytes: GB });
+  assert.deepEqual(JSON.parse(await fs.readFile(`${dir}/settings.json`, 'utf8')), { minBytes: GB });
+  assert.deepEqual(await store.loadSettings(), { minBytes: GB });
+}));

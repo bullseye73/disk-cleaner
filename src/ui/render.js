@@ -41,7 +41,10 @@ export function render(root, vm, handlers) {
   const header = h('header', { class: `head level-${vm.header.level}`, 'data-region': 'header' }, [
     h('div', { class: 'big', text: vm.header.percentText }),
     h('div', { class: 'meta' }, [h('span', { class: 'title', text: '디스크 사용률' }), h('span', { class: 'free', text: vm.header.freeText })]),
-    h('button', { class: 'ghost', text: '다시 스캔', onClick: () => handlers.onRescan() }),
+    h('div', { class: 'head-actions' }, [
+      h('button', { class: 'ghost rescan', text: '다시 스캔', onClick: () => handlers.onRescan() }),
+      h('button', { class: 'ghost quit', text: '종료', title: '감시를 멈추고 앱을 닫습니다', onClick: () => handlers.onQuit?.() }),
+    ]),
     h('div', { class: 'meter', role: 'presentation' }, [h('i', { style: `width:${meterWidth(vm)}%` })]),
   ]);
 
@@ -58,10 +61,21 @@ export function render(root, vm, handlers) {
   const empty = vm.recommended.length + vm.review.length === 0
     ? h('p', { class: 'empty-note', text: '정리할 항목이 없습니다. 다시 스캔으로 새로 확인할 수 있어요.' }) : null;
 
+  // 최소 크기 기준: 고른 크기보다 작은 항목은 목록에서 숨긴다.
+  const minSize = h('div', { class: 'min-size', role: 'group', 'aria-label': '최소 크기' }, [
+    h('span', { class: 'min-label', text: '최소 크기' }),
+    h('div', { class: 'seg' }, vm.minSize.options.map((o) => h('button', {
+      class: o.selected ? 'on' : '', text: o.label, 'aria-pressed': o.selected ? 'true' : 'false',
+      onClick: () => { if (!o.selected) handlers.onMinSize?.(o.bytes); },
+    }))),
+    vm.minSize.hiddenText ? h('span', { class: 'hidden-note', text: vm.minSize.hiddenText }) : null,
+  ]);
+
   root.replaceChildren(
     header,
     h('div', { class: 'chart-wrap', 'data-region': 'chart' }, [buildChart(vm.chart.points, vm.header.level)]),
     h('main', { class: 'scroll' }, [
+      minSize,
       section('추천 정리', vm.recommended, '지워도 다시 만들어집니다.'),
       section('확인 필요', vm.review, '직접 확인한 뒤 선택하세요.'),
       empty,
