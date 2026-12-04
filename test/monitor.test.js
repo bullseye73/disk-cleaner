@@ -11,11 +11,11 @@ const RULES = { rules: [{ pattern: '~/.npm/_cacache', tier: 'safe', label: 'npm 
 const NOW = 1_800_000_000_000;
 const usageAt = (percent) => ({ totalBytes: 100 * GiB, usedBytes: percent * GiB, availBytes: (100 - percent) * GiB, percent });
 
-function setup({ minBytes, measure, rules = RULES, resolveExclusions, exclusionsBroken, saveExclusionsError, usages = [usageAt(94)], history = [], state = initialAlertState(), entries = [{ path: NPM, bytes: 2 * GiB }], trashResult, measureError, clock = { t: NOW } } = {}) {
+function setup({ readUsage, minBytes, measure, rules = RULES, resolveExclusions, exclusionsBroken, saveExclusionsError, usages = [usageAt(94)], history = [], state = initialAlertState(), entries = [{ path: NPM, bytes: 2 * GiB }], trashResult, measureError, clock = { t: NOW } } = {}) {
   const calls = { notify: [], full: [], live: [], tray: [], badge: [], measure: 0, readUsage: 0, saveState: [], saveExclusions: [], saveSettings: [], append: [], compact: 0, trash: [], scheduled: [], notice: [] };
   const queue = [...usages];
   const scanner = {
-    async readUsage() { calls.readUsage++; const u = queue.length > 1 ? queue.shift() : queue[0]; if (u instanceof Error) throw u; return u; },
+    async readUsage() { calls.readUsage++; if (readUsage) return readUsage(); const u = queue.length > 1 ? queue.shift() : queue[0]; if (u instanceof Error) throw u; return u; },
     async measure() { calls.measure++; if (measureError) throw measureError; return measure ? measure() : { entries }; },
   };
   const store = {
@@ -318,4 +318,40 @@ test('stop: 멈추기 전에 시작한 스캔이 끝나도 다시 그리지 않�
   await p;
   assert.equal(calls.full.length, fulls);
   assert.equal(calls.tray.length, trays);
+});
+
+test('stop→resume 뒤에 예전 예약이 와도 확인 루프가 하나만 남는다', async () => {
+  const { m, calls } = setup({ usages: [usageAt(80)] });
+  await m.start();
+  const stale = calls.scheduled.at(-1);
+  m.stop();
+  await m.resume();
+  const reads = calls.readUsage, scheduled = calls.scheduled.length;
+  await stale.fn();
+  assert.equal(calls.readUsage, reads);
+  assert.equal(calls.scheduled.length, scheduled);
+});
+
+test('stop: 이미 측정 중인 확인은 멈춘 뒤 알림·기록을 남기지 않는다', async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  let n = 0;
+  const { m, calls } = setup({ readUsage: async () => (++n === 1 ? usageAt(80) : (await gate, usageAt(96))) });
+  await m.start();
+  const appended = calls.append.length;
+  const run = calls.scheduled.at(-1).fn();
+  m.stop();
+  release();
+  await run;
+  assert.equal(calls.notify.length, 0);
+  assert.equal(calls.append.length, appended);
+});
+
+test('최소 크기: 선택지 밖 값은 기본값으로 바꾼다', async () => {
+  const { m, calls } = setup({ minBytes: null, rules: TWO_RULES, entries: [{ path: NPM, bytes: 2 * GiB }, { path: SMALL, bytes: 300 * MiB }] });
+  await m.start();
+  assert.deepEqual(lastFull(calls).vm.recommended.map((c) => c.path), [NPM]);
+  await lastFull(calls).handlers.onMinSize(7);
+  assert.equal(lastFull(calls).vm.minSize.options.find((o) => o.selected).label, '500MB');
+  assert.deepEqual(calls.saveSettings.at(-1), { minBytes: 500 * MiB });
 });

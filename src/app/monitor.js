@@ -2,7 +2,7 @@
 import { evaluateAlerts, nextIntervalMs, isDuScanDue } from '../core/alerts.js';
 import { findGrowth, detectSpike, pruneHistory } from '../core/growth.js';
 import { classify } from '../core/rules.js';
-import { applyMinSize, DEFAULT_MIN_BYTES } from '../core/threshold.js';
+import { applyMinSize, normalizeMinBytes } from '../core/threshold.js';
 import { addExclusion, removeExclusion } from '../core/paths.js';
 import { buildViewModel } from '../ui/view-model.js';
 import {
@@ -16,7 +16,7 @@ export const EXCLUSIONS_BROKEN_TEXT =
 const warn = (what) => (e) => console.warn(`[disk-cleaner] ${what}: ${e?.message ?? e}`);
 
 export function createMonitor({
-  home, rules, minBytes = DEFAULT_MIN_BYTES, exclusions: initialExclusions, exclusionsBroken = false, store, scanner,
+  home, rules, minBytes, exclusions: initialExclusions, exclusionsBroken = false, store, scanner,
   resolveExclusions = async (list) => list, // 예외 + realpath 결과. 저장은 입력한 경로로 한다.
   notify, setTray, setBadge, view, trash, reveal, onQuit = () => {},
   now = () => Date.now(), schedule = (fn, ms) => setTimeout(fn, ms),
@@ -28,10 +28,13 @@ export function createMonitor({
     exclusions: initialExclusions, checkExclusions: initialExclusions, exclusionsBroken: Boolean(exclusionsBroken), lastResult: null, lastCompactAt: null, scanning: false, trashing: false,
     lastDuAttemptAt: null, // 실패한 du도 포함: 실패해도 매 tick 다시 돌지 않게 한다.
     launchPending: true, // 이번 실행에서 처음 성공한 df가 "실행 시 알림"으로 판단된다.
-    minBytes, hidden: { count: 0, bytes: 0 }, // 최소 크기 기준과 그 때문에 숨긴 후보
+    minBytes: normalizeMinBytes(minBytes), hidden: { count: 0, bytes: 0 }, // 최소 크기 기준과 그 때문에 숨긴 후보
     stopped: false, // 종료를 눌러 감시를 멈췄다: 확인·스캔 결과를 반영하지 않는다.
   };
   const duActivity = () => lastDuActivity(s.history, s.lastDuAttemptAt);
+  // 확인 루프 세대: stop/resume 때 올린다. 예전 세대의 예약은 실행되어도 아무것도 하지 않는다.
+  let gen = 0;
+  let settingsSave = Promise.resolve(); // 설정 저장은 순서대로(마지막 값이 남게)
   let renderedKey = null;
 
   function recompute() {
@@ -67,14 +70,18 @@ export function createMonitor({
 
   // df 측정 → 기록 → 알림 판단. 읽기 실패면 알림 판단을 건너뛰고 상태를 그대로 둔다.
   async function sampleUsage() {
+    let usage;
     try {
-      s.usage = await scanner.readUsage();
-      s.usageFailed = false;
+      usage = await scanner.readUsage();
     } catch (e) {
+      if (s.stopped) return;
       s.usageFailed = true;
       warn('df')(e);
       return;
     }
+    if (s.stopped) return; // 측정 중에 종료했으면 기록·알림을 남기지 않는다.
+    s.usage = usage;
+    s.usageFailed = false;
     const t = now();
     record(dfRecord(s.usage, t));
     const spike = detectSpike(s.history, t);
@@ -117,10 +124,13 @@ export function createMonitor({
     store.compactHistory(t).catch(warn('기록 정리'));
   }
 
-  const scheduleTick = () => schedule(tick, nextIntervalMs(s.usage?.percent ?? 0));
+  const scheduleTick = () => {
+    const g = gen;
+    schedule(() => tick(g), nextIntervalMs(s.usage?.percent ?? 0));
+  };
 
-  async function tick() {
-    if (s.stopped) return; // 멈춘 동안에는 다시 예약하지 않는다. resume()이 다시 시작한다.
+  async function tick(g = gen) {
+    if (s.stopped || g !== gen) return; // 멈췄거나 예전 세대의 예약이면 아무것도 하지 않는다.
     try {
       await sampleUsage();
       maybeCompact();
@@ -130,7 +140,7 @@ export function createMonitor({
     } catch (e) {
       warn('tick')(e);
     } finally {
-      if (!s.stopped) scheduleTick();
+      if (!s.stopped && g === gen) scheduleTick();
     }
   }
 
@@ -169,10 +179,12 @@ export function createMonitor({
     onRescan: () => scan(),
     onQuit: () => onQuit(),
     async onMinSize(bytes) {
-      s.minBytes = bytes;
+      const minBytes = normalizeMinBytes(bytes);
+      s.minBytes = minBytes;
       recompute();
       refresh();
-      await store.saveSettings({ minBytes: bytes }).catch(warn('설정 저장'));
+      settingsSave = settingsSave.then(() => store.saveSettings({ minBytes })).catch(warn('설정 저장'));
+      await settingsSave;
     },
     async onTrash() {
       if (s.trashing) return;
@@ -216,14 +228,15 @@ export function createMonitor({
   }
 
   // 종료: 감시를 멈춘다(돌고 있는 du는 끝나도 반영하지 않는다).
-  function stop() { s.stopped = true; }
+  function stop() { s.stopped = true; gen += 1; }
 
   // 다시 시작: 화면을 처음부터 그리고 바로 한 번 확인한 뒤 예약을 이어 간다.
   async function resume() {
     if (!s.stopped) return;
     s.stopped = false;
+    gen += 1;
     renderedKey = null;
-    await tick();
+    await tick(gen);
   }
 
   return { start, handlers, onWindowOpen, refresh, stop, resume };
