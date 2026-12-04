@@ -13,7 +13,7 @@ const rules = { version: 1, projectRoots: ['~/workspace'], rules: [
 
 test('runCommand: 출력과 종료 코드', async () => {
   const exec = createFakeExec([{ match: () => true, stdout: 'hi', stderr: 'e', code: 3 }]);
-  assert.deepEqual(await runCommand(exec, 'x', ['a'], { timeoutMs: 1000 }), { stdout: 'hi', stderr: 'e', code: 3 });
+  assert.deepEqual(await runCommand(exec, 'x', ['a'], { timeoutMs: 1000 }), { stdout: 'hi', stderr: 'e', code: 3, timedOut: false });
 });
 
 test('runCommand: error 이벤트는 reject 하지 않는다', async () => {
@@ -26,6 +26,7 @@ test('runCommand: 타임아웃이면 kill 하고 부분 출력을 돌려준다',
   const exec = createFakeExec([{ match: () => true, stdout: 'partial', hang: true }]);
   const r = await runCommand(exec, 'du', [], { timeoutMs: 20 });
   assert.equal(r.stdout, 'partial');
+  assert.equal(r.timedOut, true);
 });
 
 test('readUsage: df -k /System/Volumes/Data', async () => {
@@ -90,4 +91,44 @@ test('measure: 20개씩 묶고, 심볼릭 링크 제외, 고정 경로는 존재
   assert.ok(!all.includes(`${HOME}/linkdir`));
   assert.ok(all.includes(`${HOME}/.npm/_cacache`));
   assert.ok(!all.includes(`${HOME}/.gradle/caches`));
+});
+
+test('measure: 한 세그먼트 전체가 *인 규칙(~/.gemini/*/browser_recordings)을 펼쳐 측정한다', async () => {
+  const fs = createFakeFs({
+    [`${HOME}/.gemini/antigravity/browser_recordings/a.webm`]: 'x',
+    [`${HOME}/.gemini/other/notes.txt`]: 'x',
+    [`${HOME}/.gemini/file.json`]: 'x',
+    [`${HOME}/real/browser_recordings/b`]: 'x',
+    __links: { [`${HOME}/.gemini/linked`]: `${HOME}/real` },
+  });
+  const origReaddir = fs.readdir;
+  fs.readdir = async (p) => { const r = await origReaddir(p); return p === `${HOME}/.gemini` ? [...r, { name: 'linked', isFile: false, isDirectory: false, isSymbolicLink: true }] : r; };
+  const rec = `${HOME}/.gemini/antigravity/browser_recordings`;
+  const exec = createFakeExec([{ match: isDu, stdout: `7\t${rec}\n` }]);
+  const gem = { version: 1, rules: [
+    { pattern: '~/.gemini/*/browser_recordings', tier: 'review', label: 'Gemini 브라우저 녹화' },
+    { pattern: '~/**/x/*', tier: 'review', label: 'no' },
+  ] };
+  const { entries } = await createScanner({ childProcess: exec, fs, home: HOME }).measure(gem);
+  const all = exec.calls.filter((c) => c.cmd === 'du').flatMap((c) => c.args.slice(1));
+  assert.ok(all.includes(rec));
+  assert.ok(!all.includes(`${HOME}/.gemini/other/browser_recordings`));
+  assert.ok(!all.includes(`${HOME}/.gemini/linked/browser_recordings`));
+  assert.ok(!all.some((a) => a.includes('*')));
+  assert.deepEqual(entries.find((e) => e.path === rec), { path: rec, bytes: 7 * 1024 });
+});
+
+test('measure: du 타임아웃이면 줄바꿈 없이 잘린 마지막 줄은 버린다', async () => {
+  const fs = createFakeFs({ [`${HOME}/aa/x`]: '1', [`${HOME}/ab/x`]: '1' });
+  const exec = createFakeExec([{ match: isDu, stdout: `5\t${HOME}/aa\n9\t${HOME}/ab`, hang: true }]);
+  const { entries } = await createScanner({ childProcess: exec, fs, home: HOME, duTimeoutMs: 20 }).measure({ rules: [] });
+  // "9\t~/ab" 는 "~/abc…" 가 잘린 것일 수 있으므로 믿지 않는다.
+  assert.deepEqual(entries, [{ path: `${HOME}/aa`, bytes: 5 * 1024 }]);
+});
+
+test('measure: 타임아웃이 아니면 줄바꿈 없는 마지막 줄도 쓴다', async () => {
+  const fs = createFakeFs({ [`${HOME}/aa/x`]: '1' });
+  const exec = createFakeExec([{ match: isDu, stdout: `5\t${HOME}/aa` }]);
+  const { entries } = await createScanner({ childProcess: exec, fs, home: HOME }).measure({ rules: [] });
+  assert.deepEqual(entries, [{ path: `${HOME}/aa`, bytes: 5 * 1024 }]);
 });

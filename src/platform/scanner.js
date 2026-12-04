@@ -15,17 +15,17 @@ export function runCommand(childProcess, cmd, args, { timeoutMs = DU_TIMEOUT_MS 
     let stderr = '';
     let settled = false;
     let timer;
-    const finish = (code) => {
+    const finish = (code, timedOut = false) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      resolve({ stdout, stderr, code });
+      resolve({ stdout, stderr, code, timedOut });
     };
     let child;
     try {
       child = childProcess.spawn(cmd, args);
     } catch (err) {
-      return resolve({ stdout: '', stderr: err.message, code: null });
+      return resolve({ stdout: '', stderr: err.message, code: null, timedOut: false });
     }
     child.stdout.on('data', (c) => { stdout += c; });
     child.stderr.on('data', (c) => { stderr += c; });
@@ -33,15 +33,29 @@ export function runCommand(childProcess, cmd, args, { timeoutMs = DU_TIMEOUT_MS 
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      resolve({ stdout: '', stderr: err.message, code: null });
+      resolve({ stdout: '', stderr: err.message, code: null, timedOut: false });
     });
     child.on('close', (code) => finish(code ?? null));
     timer = setTimeout(() => {
       Promise.resolve(child.kill()).catch(() => {});
-      finish(null);
+      finish(null, true);
     }, timeoutMs);
   });
 }
+
+// 중간에 끊긴 출력: 줄바꿈으로 끝나지 않은 마지막 줄은 잘린 경로일 수 있으므로 버린다.
+export const completeLines = (stdout) => {
+  const end = stdout.lastIndexOf('\n');
+  return end < 0 ? '' : stdout.slice(0, end + 1);
+};
+
+// 한 세그먼트 전체가 '*' 인 패턴(예: ~/.gemini/*/browser_recordings)만 펼칠 수 있다. '**'·부분 와일드카드는 아니다.
+const singleStarSegment = (pattern) => {
+  if (pattern.startsWith('**/')) return -1;
+  const segs = pattern.split('/');
+  const stars = segs.filter((g) => g.includes('*'));
+  return stars.length === 1 && stars[0] === '*' ? segs.indexOf('*') : -1;
+};
 
 async function mapLimit(items, limit, fn) {
   const out = new Array(items.length);
@@ -106,11 +120,22 @@ export function createScanner({ childProcess, fs, home, duTimeoutMs = DU_TIMEOUT
     for (const root of [h, `${h}/Library/Application Support`, `${h}/Library/Caches`]) {
       for (const d of await childDirs(root)) add(d);
     }
+    const addIfExists = async (p) => {
+      try { if (await fs.exists(p)) add(p); } catch { /* skip */ }
+    };
     for (const r of rules?.rules ?? []) {
       const pat = r.pattern;
-      if (pat.includes('*') || pat.startsWith('**/')) continue;
-      const p = normalizePath(pat, h);
-      try { if (await fs.exists(p)) add(p); } catch { /* skip */ }
+      if (typeof pat !== 'string') continue;
+      if (!pat.includes('*')) {
+        await addIfExists(normalizePath(pat, h));
+        continue;
+      }
+      const star = singleStarSegment(pat);
+      if (star < 0) continue;
+      const segs = pat.split('/');
+      const parent = normalizePath(segs.slice(0, star).join('/') || '/', h);
+      const rest = segs.slice(star + 1).join('/');
+      for (const d of await childDirs(parent)) await addIfExists(normalizePath(rest ? `${d}/${rest}` : d, h));
     }
     const found = [];
     for (const root of rules?.projectRoots ?? []) {
@@ -122,8 +147,8 @@ export function createScanner({ childProcess, fs, home, duTimeoutMs = DU_TIMEOUT
     const batches = [];
     for (let i = 0; i < list.length; i += DU_BATCH) batches.push(list.slice(i, i + DU_BATCH));
     const results = await mapLimit(batches, DU_CONCURRENCY, async (batch) => {
-      const { stdout } = await runCommand(childProcess, 'du', ['-sk', ...batch.map((b) => b.path)], { timeoutMs: duTimeoutMs });
-      return parseDu(stdout);
+      const { stdout, timedOut } = await runCommand(childProcess, 'du', ['-sk', ...batch.map((b) => b.path)], { timeoutMs: duTimeoutMs });
+      return parseDu(timedOut ? completeLines(stdout) : stdout);
     });
 
     const byPath = new Map(list.map((t) => [pathKey(t.path), t]));
