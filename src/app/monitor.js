@@ -1,0 +1,166 @@
+// 감시 루프와 화면 상태. desktop API는 콜백으로 주입받아 Node에서 가짜로 테스트한다.
+import { evaluateAlerts, nextIntervalMs, isDuScanDue } from '../core/alerts.js';
+import { findGrowth, detectSpike, pruneHistory } from '../core/growth.js';
+import { classify } from '../core/rules.js';
+import { addExclusion, removeExclusion } from '../core/paths.js';
+import { buildViewModel } from '../ui/view-model.js';
+import {
+  dfRecord, duRecord, lastDuAt, latestDuEntries, dropPaths, nextSelection, badgeText,
+  isCompactDue, renderKey, withUsageError, trashCandidates,
+} from './logic.js';
+
+const warn = (what) => (e) => console.warn(`[disk-cleaner] ${what}: ${e?.message ?? e}`);
+
+export function createMonitor({
+  home, rules, exclusions: initialExclusions, store, scanner,
+  notify, setTray, setBadge, view, trash, reveal,
+  now = () => Date.now(), schedule = (fn, ms) => setTimeout(fn, ms),
+}) {
+  const s = {
+    usage: null, usageFailed: false, history: [], alertState: null,
+    entries: [], trashed: [], candidates: { recommended: [], review: [] }, selection: new Set(),
+    exclusions: initialExclusions, lastResult: null, lastCompactAt: null, scanning: false, trashing: false,
+  };
+  let renderedKey = null;
+
+  function recompute() {
+    const growth = dropPaths(findGrowth(s.history, now()), s.trashed);
+    const next = classify({ entries: dropPaths(s.entries, s.trashed), growth, rules, exclusions: s.exclusions, home });
+    s.selection = nextSelection(s.selection, s.candidates, next);
+    s.candidates = next;
+  }
+
+  function refresh() {
+    const vm = withUsageError(buildViewModel({ ...s, home, now: now() }), s.usageFailed);
+    const key = renderKey(s);
+    if (key !== renderedKey) {
+      renderedKey = key;
+      view.full(vm, handlers);
+    } else {
+      view.live(vm);
+    }
+    setTray(vm);
+    setBadge(badgeText(s.usage?.percent));
+  }
+
+  const record = (rec) => {
+    s.history.push(rec);
+    store.appendRecord(rec).catch(warn('기록 저장'));
+  };
+
+  // df 측정 → 기록 → 알림 판단. 읽기 실패면 알림 판단을 건너뛰고 상태를 그대로 둔다.
+  async function sampleUsage({ isLaunch }) {
+    try {
+      s.usage = await scanner.readUsage();
+      s.usageFailed = false;
+    } catch (e) {
+      s.usageFailed = true;
+      warn('df')(e);
+      return;
+    }
+    const t = now();
+    record(dfRecord(s.usage, t));
+    const spike = detectSpike(s.history, t);
+    const { state, messages } = evaluateAlerts(s.alertState, { ...s.usage, spike }, { isLaunch });
+    if (JSON.stringify(state) !== JSON.stringify(s.alertState)) {
+      s.alertState = state;
+      store.saveState(state).catch(warn('알림 상태 저장'));
+    }
+    for (const m of messages) notify(m);
+  }
+
+  async function scan() {
+    if (s.scanning) return;
+    s.scanning = true;
+    view.busy?.(true);
+    try {
+      const { entries } = await scanner.measure(rules);
+      s.entries = entries;
+      s.trashed = [];
+      record(duRecord(entries, now()));
+    } catch (e) {
+      warn('du')(e);
+    } finally {
+      s.scanning = false;
+      view.busy?.(false);
+    }
+    recompute();
+    refresh();
+  }
+
+  function maybeCompact() {
+    const t = now();
+    if (!isCompactDue(s.lastCompactAt, t)) return;
+    s.lastCompactAt = t;
+    s.history = pruneHistory(s.history, t);
+    store.compactHistory(t).catch(warn('기록 정리'));
+  }
+
+  const scheduleTick = () => schedule(tick, nextIntervalMs(s.usage?.percent ?? 0));
+
+  async function tick() {
+    try {
+      await sampleUsage({ isLaunch: false });
+      maybeCompact();
+      refresh();
+      // du는 오래 걸리므로 기다리지 않는다. 끝나면 scan()이 다시 그린다.
+      if (!s.scanning && isDuScanDue(lastDuAt(s.history), now())) scan();
+    } catch (e) {
+      warn('tick')(e);
+    } finally {
+      scheduleTick();
+    }
+  }
+
+  async function updateExclusions(list) {
+    s.exclusions = list;
+    await store.saveExclusions(list).catch(warn('예외 저장'));
+    recompute();
+    refresh();
+  }
+
+  const handlers = {
+    onToggle(path) {
+      if (s.selection.has(path)) s.selection.delete(path);
+      else s.selection.add(path);
+      s.selection = new Set(s.selection);
+      refresh();
+    },
+    onReveal: (path) => reveal(path),
+    onAddExclusion: (path) => updateExclusions(addExclusion(s.exclusions, path, home)),
+    onRemoveExclusion: (path) => updateExclusions(removeExclusion(s.exclusions, path, home)),
+    onRescan: () => scan(),
+    async onTrash() {
+      if (s.trashing) return;
+      s.trashing = true;
+      try {
+        const result = await trash(trashCandidates(s.candidates, s.selection), { exclusions: s.exclusions, home });
+        s.lastResult = result;
+        s.trashed = [...s.trashed, ...result.moved.map((m) => m.path)];
+        await sampleUsage({ isLaunch: false });
+        recompute();
+        refresh();
+      } catch (e) {
+        warn('휴지통 이동')(e);
+      } finally {
+        s.trashing = false;
+      }
+    },
+  };
+
+  async function start() {
+    s.alertState = await store.loadState();
+    s.history = await store.loadHistory();
+    s.entries = latestDuEntries(s.history);
+    maybeCompact();
+    await sampleUsage({ isLaunch: true });
+    recompute();
+    refresh();
+    // du는 몇 분 걸릴 수 있으므로 df 감시를 먼저 예약한다.
+    const scanning = isDuScanDue(lastDuAt(s.history), now()) ? scan() : null;
+    scheduleTick();
+    await scanning;
+  }
+
+  return { start, handlers };
+}

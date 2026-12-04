@@ -1,0 +1,148 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createMonitor } from '../src/app/monitor.js';
+import { USAGE_ERROR_TEXT } from '../src/app/logic.js';
+import { initialAlertState } from '../src/core/alerts.js';
+import { GiB } from '../src/core/format.js';
+
+const HOME = '/Users/u';
+const NPM = `${HOME}/.npm/_cacache`;
+const RULES = { rules: [{ pattern: '~/.npm/_cacache', tier: 'safe', label: 'npm 캐시' }] };
+const NOW = 1_800_000_000_000;
+const usageAt = (percent) => ({ totalBytes: 100 * GiB, usedBytes: percent * GiB, availBytes: (100 - percent) * GiB, percent });
+
+function setup({ usages = [usageAt(94)], history = [], state = initialAlertState(), entries = [{ path: NPM, bytes: 2 * GiB }], trashResult } = {}) {
+  const calls = { notify: [], full: [], live: [], tray: [], badge: [], measure: 0, readUsage: 0, saveState: [], saveExclusions: [], append: [], compact: 0, trash: [], scheduled: [] };
+  const queue = [...usages];
+  const scanner = {
+    async readUsage() { calls.readUsage++; const u = queue.length > 1 ? queue.shift() : queue[0]; if (u instanceof Error) throw u; return u; },
+    async measure() { calls.measure++; return { entries }; },
+  };
+  const store = {
+    async loadState() { return state; },
+    async loadHistory() { return history; },
+    async appendRecord(r) { calls.append.push(r); },
+    async compactHistory() { calls.compact++; },
+    async saveState(s) { calls.saveState.push(s); },
+    async saveExclusions(l) { calls.saveExclusions.push(l); },
+  };
+  const m = createMonitor({
+    home: HOME, rules: RULES, exclusions: [], store, scanner,
+    notify: (b) => calls.notify.push(b),
+    setTray: (vm) => calls.tray.push(vm.trayTitle),
+    setBadge: (t) => calls.badge.push(t),
+    view: { full: (vm, handlers) => calls.full.push({ vm, handlers }), live: (vm) => calls.live.push(vm), busy: () => {} },
+    trash: async (cands, opts) => { calls.trash.push({ cands, opts }); return trashResult ?? { moved: [], failed: [] }; },
+    reveal: () => {},
+    now: () => NOW,
+    schedule: (fn, ms) => calls.scheduled.push({ fn, ms }),
+  });
+  return { m, calls };
+}
+
+const lastFull = (calls) => calls.full[calls.full.length - 1];
+
+test('시작: 실행 알림, 상태 저장, du 측정, 추천 후보 체크, 배지·트레이, 10초 뒤 다음 확인', async () => {
+  const { m, calls } = setup();
+  await m.start();
+  assert.equal(calls.notify.length, 1);
+  assert.match(calls.notify[0], /90%를 넘었습니다/);
+  assert.deepEqual(calls.saveState, [{ notifiedLevel: 90, spikeActive: false }]);
+  assert.equal(calls.measure, 1);
+  assert.deepEqual(calls.append.map((r) => r.kind), ['df', 'du']);
+  const vm = lastFull(calls).vm;
+  assert.equal(vm.recommended[0].path, NPM);
+  assert.equal(vm.recommended[0].selected, true);
+  assert.equal(calls.badge.at(-1), '94%');
+  assert.equal(calls.tray.at(-1), '94%');
+  assert.equal(calls.scheduled.at(-1).ms, 10000);
+  assert.equal(calls.compact, 1);
+});
+
+test('시작: 최근 du 기록이 있으면 측정하지 않고 그 스냅샷으로 분류한다', async () => {
+  const history = [{ t: NOW - 3600e3, kind: 'du', entries: [{ path: NPM, bytes: GiB }] }];
+  const { m, calls } = setup({ usages: [usageAt(70)], history });
+  await m.start();
+  assert.equal(calls.measure, 0);
+  assert.equal(lastFull(calls).vm.recommended[0].path, NPM);
+  assert.equal(calls.notify.length, 0);
+  assert.equal(calls.badge.at(-1), '');
+  assert.equal(calls.scheduled.at(-1).ms, 600000);
+});
+
+test('tick: df만 바뀌면 전체 다시 그리지 않고 updateLive만', async () => {
+  const { m, calls } = setup({ usages: [usageAt(80), usageAt(81)] });
+  await m.start();
+  const fulls = calls.full.length;
+  await calls.scheduled.at(-1).fn();
+  assert.equal(calls.full.length, fulls);
+  assert.equal(calls.live.at(-1).header.percentText, '81%');
+  assert.equal(calls.tray.at(-1), '81%');
+});
+
+test('tick: df 읽기 실패면 알림 판단을 건너뛰고 헤더에 안내, 상태 유지, 다음 tick 예약', async () => {
+  const { m, calls } = setup({ usages: [usageAt(94), new Error('df 출력에 데이터 줄이 없습니다')] });
+  await m.start();
+  const saves = calls.saveState.length;
+  const notes = calls.notify.length;
+  await calls.scheduled.at(-1).fn();
+  assert.equal(calls.saveState.length, saves);
+  assert.equal(calls.notify.length, notes);
+  assert.equal(calls.live.at(-1).header.freeText, USAGE_ERROR_TEXT);
+  assert.equal(calls.scheduled.length, 2);
+  assert.equal(calls.scheduled.at(-1).ms, 10000, '마지막 사용률 기준 간격');
+});
+
+test('tick: 새로 95%를 넘으면 한 번 알리고 상태를 저장한다', async () => {
+  const { m, calls } = setup({ usages: [usageAt(94), usageAt(96), usageAt(96)] });
+  await m.start();
+  await calls.scheduled.at(-1).fn();
+  await calls.scheduled.at(-1).fn();
+  assert.equal(calls.notify.length, 2);
+  assert.match(calls.notify[1], /95%를 넘었습니다/);
+  assert.deepEqual(calls.saveState.at(-1), { notifiedLevel: 95, spikeActive: false });
+  assert.equal(calls.saveState.length, 2, '바뀌지 않은 상태는 다시 저장하지 않는다');
+});
+
+test('예외 추가: 저장하고, 새 du 없이 다시 분류해 목록에서 뺀다', async () => {
+  const { m, calls } = setup();
+  await m.start();
+  await lastFull(calls).handlers.onAddExclusion('~/.npm');
+  assert.equal(calls.measure, 1);
+  assert.deepEqual(calls.saveExclusions.at(-1), [`${HOME}/.npm`]);
+  const vm = lastFull(calls).vm;
+  assert.equal(vm.recommended.length, 0);
+  assert.equal(vm.exclusions.length, 1);
+  await lastFull(calls).handlers.onRemoveExclusion(`${HOME}/.npm`);
+  assert.equal(lastFull(calls).vm.recommended.length, 1);
+});
+
+test('선택 토글은 전체 다시 그린다', async () => {
+  const { m, calls } = setup();
+  await m.start();
+  const fulls = calls.full.length;
+  lastFull(calls).handlers.onToggle(NPM);
+  assert.equal(calls.full.length, fulls + 1);
+  assert.equal(lastFull(calls).vm.recommended[0].selected, false);
+});
+
+test('휴지통: 선택 항목을 넘기고, 결과 표시, 다시 측정, 옮긴 경로를 목록에서 뺀다', async () => {
+  const { m, calls } = setup({ usages: [usageAt(94), usageAt(92)], trashResult: { moved: [{ path: NPM, bytes: 2 * GiB }], failed: [] } });
+  await m.start();
+  const reads = calls.readUsage;
+  await lastFull(calls).handlers.onTrash();
+  assert.deepEqual(calls.trash[0].cands.map((c) => [c.path, c.checked]), [[NPM, true]]);
+  assert.equal(calls.trash[0].opts.home, HOME);
+  assert.equal(calls.readUsage, reads + 1);
+  const vm = lastFull(calls).vm;
+  assert.equal(vm.recommended.length, 0);
+  assert.match(vm.resultText, /1개 · 2.0GB를 휴지통으로/);
+  assert.equal(vm.header.percentText, '92%');
+});
+
+test('다시 스캔: du를 다시 측정한다', async () => {
+  const { m, calls } = setup();
+  await m.start();
+  await lastFull(calls).handlers.onRescan();
+  assert.equal(calls.measure, 2);
+});
