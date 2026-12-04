@@ -96,22 +96,42 @@ test('exclusions.json이 깨졌거나 형식이 다르면 잠긴 예외만, brok
   }
 }));
 
-test('깨진 exclusions.json은 저장 전에 exclusions.json.broken 으로 백업한다', quiet(async () => {
-  const { fs, store } = mk({ [`${dir}/exclusions.json`]: '{"paths":["/Users/u/중요"' });
-  await store.loadExclusions();
-  await store.saveExclusions(['~/y']);
-  assert.equal(fs.files[`${dir}/exclusions.json.broken`], '{"paths":["/Users/u/중요"');
+test('backupBroken이면 저장 전에 exclusions.json.broken-<ms> 로 옮기고, 백업끼리 덮어쓰지 않는다', quiet(async () => {
+  const clock = { t: 1000 };
+  const fs = createFakeFs({ [`${dir}/exclusions.json`]: '{"paths":["/Users/u/중요"' });
+  const store = createStore({ fs, home, defaultRules, now: () => clock.t });
+  await store.saveExclusions(['~/y'], { backupBroken: true });
+  assert.equal(fs.files[`${dir}/exclusions.json.broken-1000`], '{"paths":["/Users/u/중요"');
   assert.deepEqual(JSON.parse(fs.files[`${dir}/exclusions.json`]), { version: 1, paths: ['/Users/u/y'] });
-  // 백업 뒤에는 정상 파일이므로 다음 저장은 백업을 덮어쓰지 않는다.
-  await store.saveExclusions(['~/z']);
-  assert.equal(fs.files[`${dir}/exclusions.json.broken`], '{"paths":["/Users/u/중요"');
-  assert.deepEqual(await store.loadExclusions(), { paths: [...lockedExclusions(home), '/Users/u/z'], broken: false });
+  fs.files[`${dir}/exclusions.json`] = 'again broken';
+  clock.t = 2000;
+  await store.saveExclusions(['~/z'], { backupBroken: true });
+  assert.equal(fs.files[`${dir}/exclusions.json.broken-1000`], '{"paths":["/Users/u/중요"');
+  assert.equal(fs.files[`${dir}/exclusions.json.broken-2000`], 'again broken');
 }));
 
-test('깨진 exclusions.json 백업이 실패하면 덮어쓰지 않고 오류를 낸다', quiet(async () => {
+test('저장은 파일을 다시 읽어 판단하지 않는다: 일시적 읽기 오류 뒤 정상 읽기여도 backupBroken이면 백업한다', quiet(async () => {
+  const fs = createFakeFs({ [`${dir}/exclusions.json`]: JSON.stringify({ version: 1, paths: ['/Users/u/real'] }) });
+  const orig = fs.readFile;
+  let fail = true;
+  fs.readFile = async (p, enc) => { if (fail && p.endsWith('exclusions.json')) { fail = false; throw Object.assign(new Error('EIO'), { code: 'EIO' }); } return orig(p, enc); };
+  const store = createStore({ fs, home, defaultRules, now: () => 5 });
+  const { broken } = await store.loadExclusions();
+  assert.equal(broken, true);
+  await store.saveExclusions(['~/new'], { backupBroken: true });
+  assert.deepEqual(JSON.parse(fs.files[`${dir}/exclusions.json.broken-5`]), { version: 1, paths: ['/Users/u/real'] });
+}));
+
+test('backupBroken인데 파일이 없으면 백업 없이 저장한다', async () => {
+  const { fs, store } = mk();
+  await store.saveExclusions(['~/y'], { backupBroken: true });
+  assert.deepEqual(JSON.parse(fs.files[`${dir}/exclusions.json`]), { version: 1, paths: ['/Users/u/y'] });
+});
+
+test('백업 rename이 실패하면 덮어쓰지 않고 오류를 낸다', quiet(async () => {
   const { fs, store } = mk({ [`${dir}/exclusions.json`]: 'nope' });
   fs.rename = async () => { throw new Error('EACCES'); };
-  await assert.rejects(store.saveExclusions(['~/y']));
+  await assert.rejects(store.saveExclusions(['~/y'], { backupBroken: true }));
   assert.equal(fs.files[`${dir}/exclusions.json`], 'nope');
 }));
 

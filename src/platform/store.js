@@ -14,7 +14,7 @@ const isExclusions = (v) => isObject(v) && Array.isArray(v.paths);
 const isRecord = (r) => isObject(r) && Number.isFinite(r.t) && (r.kind === 'df' || r.kind === 'du');
 const key = pathKey;
 
-export function createStore({ fs, home, defaultRules }) {
+export function createStore({ fs, home, defaultRules, now = () => Date.now() }) {
   const dir = `${normalizePath(home, home)}/.disk-cleaner`;
   const file = (name) => `${dir}/${name}`;
   const warned = new Set();
@@ -97,15 +97,18 @@ export function createStore({ fs, home, defaultRules }) {
     return { paths, broken: Boolean(r.broken) };
   }
 
-  // 깨진 exclusions.json은 덮어쓰기 전에 exclusions.json.broken 으로 옮겨 둔다.
-  // 옮기지 못하면 오류를 내고 쓰지 않는다(사용자 파일을 잃지 않게).
-  async function backupBrokenExclusions() {
-    const r = await readJson('exclusions.json', isExclusions);
-    if (!r.broken) return;
-    await fs.rename(file('exclusions.json'), file('exclusions.json.broken'));
+  // 읽지 못했던 exclusions.json은 덮어쓰기 전에 exclusions.json.broken-<ms> 로 옮겨 둔다(백업끼리 덮어쓰지 않게).
+  // 깨졌는지는 다시 읽어 판단하지 않고 호출 측(로드 결과) 플래그를 따른다: 일시적 읽기 오류 뒤 정상 읽기여도 백업한다.
+  // 파일이 없으면 백업할 것이 없다. 그 밖에 옮기지 못하면 오류를 내고 쓰지 않는다.
+  async function backupExclusionsFile() {
+    try {
+      await fs.rename(file('exclusions.json'), file(`exclusions.json.broken-${now()}`));
+    } catch (e) {
+      if (!isMissing(e)) throw e;
+    }
   }
 
-  async function saveExclusions(list) {
+  async function saveExclusions(list, { backupBroken = false } = {}) {
     const lockedKeys = new Set(lockedExclusions(home).map(key));
     const seen = new Set();
     const paths = [];
@@ -115,7 +118,7 @@ export function createStore({ fs, home, defaultRules }) {
       seen.add(key(n));
       paths.push(n);
     }
-    await backupBrokenExclusions();
+    if (backupBroken) await backupExclusionsFile();
     await writeJson('exclusions.json', { version: 1, paths });
   }
 
