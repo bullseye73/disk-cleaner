@@ -31,6 +31,11 @@ export function createFakeFs(initial = {}) {
     async appendFile(p, data) {
       files[p] = (files[p] ?? '') + String(data);
     },
+    async rename(from, to) {
+      if (!(from in files)) throw enoent(from);
+      files[to] = files[from];
+      delete files[from];
+    },
     async mkdir(p) {
       dirs.add(p);
     },
@@ -52,29 +57,50 @@ export function createFakeFs(initial = {}) {
   };
 }
 
+/**
+ * 데스크톱 childProcess 모양의 가짜. 응답 모양:
+ *   { match: (cmd, args) => boolean, stdout?: string, stderr?: string, code?: number, hang?: boolean }
+ * - 매치되는 응답이 없으면 'error' 이벤트(Error('ENOENT: no fake response for <cmd>'))를 낸다.
+ * - hang: true 이면 kill() 전까지 끝나지 않고, kill() 뒤 exit(null, 'SIGTERM')을 낸다.
+ * 모든 호출은 .calls 에 { cmd, args } 로 기록된다.
+ */
 export function createFakeExec(responses = []) {
   const calls = [];
   return {
     calls,
     spawn(cmd, args = []) {
       calls.push({ cmd, args });
-      const res = responses.find((r) => r.match(cmd, args)) ?? { stdout: '', stderr: '', code: 0 };
-      const handlers = { out: [], err: [], exit: [], close: [] };
+      const res = responses.find((r) => r.match(cmd, args));
+      const h = { out: [], err: [], exit: [], close: [], error: [] };
+      const emit = (ev, ...a) => h[ev].forEach((cb) => cb(...a));
+      let done = false;
+      const finish = (code, signal) => {
+        if (done) return;
+        done = true;
+        emit('exit', code, signal);
+        emit('close', code, signal);
+      };
       const child = {
-        stdout: { on: (ev, cb) => ev === 'data' && handlers.out.push(cb) },
-        stderr: { on: (ev, cb) => ev === 'data' && handlers.err.push(cb) },
+        stdout: { on: (ev, cb) => ev === 'data' && h.out.push(cb) },
+        stderr: { on: (ev, cb) => ev === 'data' && h.err.push(cb) },
         on(ev, cb) {
-          if (ev === 'exit' || ev === 'close') handlers[ev].push(cb);
+          if (ev in h) h[ev].push(cb);
           return child;
         },
-        kill() {},
+        kill() {
+          setTimeout(() => finish(null, 'SIGTERM'), 0);
+          return true;
+        },
       };
       setTimeout(() => {
-        if (res.stdout) handlers.out.forEach((cb) => cb(res.stdout));
-        if (res.stderr) handlers.err.forEach((cb) => cb(res.stderr));
-        const code = res.code ?? 0;
-        handlers.exit.forEach((cb) => cb(code));
-        handlers.close.forEach((cb) => cb(code));
+        if (!res) {
+          done = true;
+          emit('error', new Error(`ENOENT: no fake response for ${cmd}`));
+          return;
+        }
+        if (res.stdout) emit('out', res.stdout);
+        if (res.stderr) emit('err', res.stderr);
+        if (!res.hang) finish(res.code ?? 0, null);
       }, 0);
       return child;
     },

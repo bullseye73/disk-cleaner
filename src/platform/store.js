@@ -2,7 +2,10 @@ import { normalizePath, lockedExclusions } from '../core/paths.js';
 import { pruneHistory } from '../core/growth.js';
 import { initialAlertState } from '../core/alerts.js';
 
-const isMissing = (e) => /^ENOENT/.test(String(e?.message ?? e));
+const isMissing = (e) => e?.code === 'ENOENT' || /^ENOENT/.test(String(e?.message ?? e));
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const isRules = (v) => isObject(v) && Array.isArray(v.rules);
+const isRecord = (r) => isObject(r) && Number.isFinite(r.t) && (r.kind === 'df' || r.kind === 'du');
 const key = (p) => p.toLowerCase();
 
 export function createStore({ fs, home, defaultRules }) {
@@ -18,7 +21,7 @@ export function createStore({ fs, home, defaultRules }) {
   const ensureDir = () => fs.mkdir(dir, { recursive: true });
 
   // 파일을 읽어 JSON으로 파싱. 없으면 { missing: true }, 깨졌으면 { broken: true }.
-  async function readJson(name) {
+  async function readJson(name, valid = () => true) {
     let text;
     try {
       text = await fs.readFile(file(name), 'utf8');
@@ -28,22 +31,39 @@ export function createStore({ fs, home, defaultRules }) {
       return { broken: true };
     }
     try {
-      return { value: JSON.parse(text) };
+      const value = JSON.parse(text);
+      if (!valid(value)) throw new Error('예상과 다른 형식');
+      return { value };
     } catch (e) {
       warnOnce(name, e);
       return { broken: true };
     }
   }
 
-  const writeJson = async (name, value) => {
+  // 임시 파일에 쓴 뒤 rename 해서 중간에 끊겨도 원본이 잘리지 않게 한다.
+  const atomicWrite = async (path, text) => {
     await ensureDir();
-    await fs.writeFile(file(name), JSON.stringify(value, null, 2), 'utf8');
+    await fs.writeFile(`${path}.tmp`, text, 'utf8');
+    await fs.rename(`${path}.tmp`, path);
+  };
+  const writeJson = (name, value) => atomicWrite(file(name), JSON.stringify(value, null, 2));
+
+  // history.jsonl 쓰기(append/compact)는 한 줄로 세운다.
+  let queue = Promise.resolve();
+  const enqueue = (fn) => {
+    const run = queue.then(fn);
+    queue = run.catch(() => {});
+    return run;
   };
 
   async function loadRules() {
-    const r = await readJson('rules.json');
+    const r = await readJson('rules.json', isRules);
     if (r.missing) {
-      await writeJson('rules.json', defaultRules);
+      try {
+        await writeJson('rules.json', defaultRules);
+      } catch (e) {
+        warnOnce('rules.json(쓰기)', e);
+      }
       return defaultRules;
     }
     return r.broken ? defaultRules : r.value;
@@ -78,40 +98,48 @@ export function createStore({ fs, home, defaultRules }) {
     await writeJson('exclusions.json', { version: 1, paths });
   }
 
-  async function loadHistory() {
+  // { records, ok } — ok=false 이면 읽기에 실패했거나 파일이 없는 것.
+  async function readHistory() {
     let text;
     try {
       text = await fs.readFile(file('history.jsonl'), 'utf8');
     } catch (e) {
       if (!isMissing(e)) warnOnce('history.jsonl', e);
-      return [];
+      return { records: [], ok: false };
     }
     const records = [];
     for (const line of text.split('\n')) {
       if (!line.trim()) continue;
       try {
-        records.push(JSON.parse(line));
+        const rec = JSON.parse(line);
+        if (!isRecord(rec)) throw new Error('예상과 다른 기록 형식');
+        records.push(rec);
       } catch (e) {
         warnOnce('history.jsonl', e);
       }
     }
-    return records;
+    return { records, ok: true };
   }
 
-  async function appendRecord(rec) {
-    await ensureDir();
-    await fs.appendFile(file('history.jsonl'), `${JSON.stringify(rec)}\n`, 'utf8');
-  }
+  const loadHistory = async () => (await readHistory()).records;
 
-  async function compactHistory(now) {
-    const kept = pruneHistory(await loadHistory(), now);
-    await ensureDir();
-    await fs.writeFile(file('history.jsonl'), kept.map((r) => `${JSON.stringify(r)}\n`).join(''), 'utf8');
-  }
+  const appendRecord = (rec) =>
+    enqueue(async () => {
+      await ensureDir();
+      await fs.appendFile(file('history.jsonl'), `${JSON.stringify(rec)}\n`, 'utf8');
+    });
+
+  const compactHistory = (now) =>
+    enqueue(async () => {
+      const { records, ok } = await readHistory();
+      if (!ok) return; // 읽기 실패·파일 없음: 덮어쓰지 않는다.
+      const kept = pruneHistory(records, now);
+      await atomicWrite(file('history.jsonl'), kept.map((r) => `${JSON.stringify(r)}\n`).join(''));
+    });
 
   async function loadState() {
-    const r = await readJson('state.json');
-    if (r.value && typeof r.value === 'object') return { ...initialAlertState(), ...r.value };
+    const r = await readJson('state.json', isObject);
+    if (r.value) return { ...initialAlertState(), ...r.value };
     return initialAlertState();
   }
 

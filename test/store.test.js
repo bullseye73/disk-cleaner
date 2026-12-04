@@ -90,3 +90,80 @@ test('exclusions.json이 없거나 깨져도 잠긴 예외만 돌려준다', qui
   const { store } = mk({ [`${dir}/exclusions.json`]: 'nope' });
   assert.deepEqual(await store.loadExclusions(), lockedExclusions(home));
 }));
+
+// ---- fix round 1 ----
+test('rules.json이 null/[]/5/rules 없는 객체면 기본값 + 경고', quiet(async (warns) => {
+  for (const bad of ['null', '[]', '5', '{"version":1}']) {
+    const { store } = mk({ [`${dir}/rules.json`]: bad });
+    assert.deepEqual(await store.loadRules(), defaultRules, bad);
+  }
+  assert.equal(warns.length, 4);
+}));
+
+test('state.json이 배열/null/숫자면 initialAlertState, 객체면 병합', quiet(async () => {
+  for (const bad of ['[1,2]', 'null', '5']) {
+    const { store } = mk({ [`${dir}/state.json`]: bad });
+    assert.deepEqual(await store.loadState(), initialAlertState(), bad);
+  }
+  const { store } = mk({ [`${dir}/state.json`]: '{"notifiedLevel":90}' });
+  assert.deepEqual(await store.loadState(), { notifiedLevel: 90, spikeActive: false });
+}));
+
+test('history의 null/5/잘못된 모양 줄은 건너뛴다', quiet(async () => {
+  const good = { t: 1, kind: 'df', usedBytes: 5, percent: 10 };
+  const lines = ['null', '5', '{"t":"x","kind":"df"}', '{"t":1,"kind":"zz"}', JSON.stringify(good)];
+  const { store } = mk({ [`${dir}/history.jsonl`]: lines.join('\n') + '\n' });
+  assert.deepEqual(await store.loadHistory(), [good]);
+  await store.compactHistory(10);
+}));
+
+test('읽기 오류(EACCES)면 compactHistory는 다시 쓰지 않는다', quiet(async () => {
+  const good = JSON.stringify({ t: 1, kind: 'df', usedBytes: 5, percent: 10 }) + '\n';
+  const real = createFakeFs({ [`${dir}/history.jsonl`]: good });
+  const fs = { ...real, readFile: async () => { throw Object.assign(new Error('EACCES: denied'), { code: 'EACCES' }); } };
+  await createStore({ fs, home, defaultRules }).compactHistory(5);
+  assert.equal(real.files[`${dir}/history.jsonl`], good);
+}));
+
+test('history가 없으면 compactHistory는 파일을 만들지 않는다', async () => {
+  const { fs, store } = mk();
+  await store.compactHistory(5);
+  assert.equal(`${dir}/history.jsonl` in fs.files, false);
+});
+
+test('code === ENOENT 오류도 없는 파일로 취급한다', async () => {
+  const real = createFakeFs();
+  const fs = { ...real, readFile: async () => { throw Object.assign(new Error('no'), { code: 'ENOENT' }); } };
+  assert.deepEqual(await createStore({ fs, home, defaultRules }).loadHistory(), []);
+});
+
+test('compactHistory와 동시에 appendRecord해도 추가 기록이 남는다', async () => {
+  const now = 100 * 86400e3;
+  const { store } = mk();
+  await store.appendRecord({ t: now - 1000, kind: 'df', usedBytes: 1, percent: 1 });
+  const added = { t: now, kind: 'df', usedBytes: 2, percent: 2 };
+  await Promise.all([store.compactHistory(now), store.appendRecord(added)]);
+  const h = await store.loadHistory();
+  assert.equal(h.length, 2);
+  assert.deepEqual(h[1], added);
+});
+
+test('쓰기는 임시 파일 후 rename으로 한다', async () => {
+  const real = createFakeFs();
+  const renames = [];
+  const fs = { ...real, rename: async (a, b) => { renames.push([a, b]); return real.rename(a, b); } };
+  const store = createStore({ fs, home, defaultRules });
+  await store.saveState({ notifiedLevel: 0, spikeActive: false });
+  await store.appendRecord({ t: 1, kind: 'df', usedBytes: 1, percent: 1 });
+  await store.compactHistory(2);
+  assert.deepEqual(renames.map((r) => r[1]), [`${dir}/state.json`, `${dir}/history.jsonl`]);
+  assert.ok(renames.every(([a, b]) => a === `${b}.tmp`));
+  assert.equal(Object.keys(real.files).some((k) => k.endsWith('.tmp')), false);
+});
+
+test('첫 실행 rules.json 쓰기가 실패해도 기본 규칙을 돌려준다', quiet(async (warns) => {
+  const real = createFakeFs();
+  const fs = { ...real, writeFile: async () => { throw new Error('EROFS'); } };
+  assert.deepEqual(await createStore({ fs, home, defaultRules }).loadRules(), defaultRules);
+  assert.equal(warns.length, 1);
+}));
