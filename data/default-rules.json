@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "projectRoots": ["~/workspace"],
+  "rules": [
+    { "pattern": "**/target", "tier": "safe", "label": "Rust 빌드 결과물", "requiresSibling": "Cargo.toml" },
+    { "pattern": "~/.npm/_cacache", "tier": "safe", "label": "npm 캐시" },
+    { "pattern": "~/.npm/_npx", "tier": "safe", "label": "npx 캐시" },
+    { "pattern": "~/.gradle/caches", "tier": "safe", "label": "Gradle 캐시" },
+    { "pattern": "~/Library/Developer/Xcode/DerivedData", "tier": "safe", "label": "Xcode 빌드 데이터" },
+    { "pattern": "~/Library/Caches/pip", "tier": "safe", "label": "pip 캐시" },
+    { "pattern": "~/Library/Caches/Homebrew", "tier": "safe", "label": "Homebrew 캐시" },
+    { "pattern": "~/Library/Caches/electron", "tier": "safe", "label": "Electron 캐시" },
+    { "pattern": "~/Library/Caches/node-gyp", "tier": "safe", "label": "node-gyp 캐시" },
+    { "pattern": "~/Library/Caches/*.ShipIt", "tier": "safe", "label": "앱 업데이트 캐시" },
+    { "pattern": "~/Library/Caches/Citro Labs", "tier": "safe", "label": "Citro Labs 캐시" },
+    { "pattern": "~/Library/Caches/com.google.GeminiMacOS", "tier": "safe", "label": "Gemini 캐시" },
+    { "pattern": "~/Library/Application Support/com.apple.wallpaper/aerials/videos", "tier": "review", "label": "배경화면 비디오" },
+    { "pattern": "~/.gemini/*/browser_recordings", "tier": "review", "label": "Gemini 브라우저 녹화" },
+    { "pattern": "~/Library/Developer/CoreSimulator/Devices", "tier": "review", "label": "iOS 시뮬레이터 기기" },
+    { "pattern": "~/.android/avd", "tier": "review", "label": "Android 가상 기기" },
+    { "pattern": "**/node_modules", "tier": "review", "label": "node_modules" },
+    { "pattern": "**/.venv", "tier": "review", "label": "Python 가상환경" },
+    { "pattern": "~/.hermes/cache", "tier": "review", "label": "Hermes 캐시" },
+    { "pattern": "~/Library/Caches/*", "tier": "review", "label": "앱 캐시", "exclude": ["com.apple.*"] }
+  ]
+}
