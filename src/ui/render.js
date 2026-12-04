@@ -1,12 +1,16 @@
-import { h, buildChart, candidateRow, exclusionItem } from './components.js';
+import { h, buildChart, candidateRow, exclusionItem, closeAllMenus } from './components.js';
 
 // 화면 상태(펼침)는 DOM이 아니라 이 모듈 안에 둬서 다시 그려도 유지한다.
-const ui = { menu: null, exOpen: false, draft: '' };
+const ui = { exOpen: false, draft: '' };
+// 가장 최근 vm/handlers. updateLive가 갱신하므로 이후 다시 그려도 오래된 값으로 돌아가지 않는다.
+const latest = { vm: null, handlers: null };
+let outsideClickBound = false;
 
 const meterWidth = (vm) => parseInt(vm.header.percentText, 10) || 0;
 
 // df 갱신용: 헤더 수치와 그래프만 제자리에서 바꾼다. 목록·선택·예외 입력(포커스)은 건드리지 않는다.
 export function updateLive(root, vm) {
+  latest.vm = vm;
   const head = root.querySelector('[data-region="header"]');
   if (head) {
     head.className = `head level-${vm.header.level}`;
@@ -19,14 +23,19 @@ export function updateLive(root, vm) {
 }
 
 export function render(root, vm, handlers) {
-  const redraw = () => render(root, vm, handlers);
-  const setMenu = (p) => { ui.menu = p; redraw(); };
-  const rowCtx = (c) => ({ ...handlers, menuOpen: ui.menu === c.path, setMenu });
+  latest.vm = vm; latest.handlers = handlers;
+  const prevScroll = root.querySelector('.scroll')?.scrollTop ?? 0;
+  const doc = root.ownerDocument;
+  if (!outsideClickBound) {
+    outsideClickBound = true;
+    doc.addEventListener('click', (e) => { if (!e.target.closest?.('.more')) closeAllMenus(doc); });
+  }
+  const rowCtx = () => handlers;
 
   const section = (title, rows, hint) => rows.length === 0 ? null : h('section', { class: 'group' }, [
     h('h2', { text: title }),
     hint ? h('p', { class: 'hint', text: hint }) : null,
-    h('ul', { class: 'rows' }, rows.map((c) => candidateRow(c, rowCtx(c)))),
+    h('ul', { class: 'rows' }, rows.map((c) => candidateRow(c, rowCtx()))),
   ]);
 
   const header = h('header', { class: `head level-${vm.header.level}`, 'data-region': 'header' }, [
@@ -39,7 +48,7 @@ export function render(root, vm, handlers) {
   const input = h('input', { type: 'text', class: 'path-input', placeholder: '~/폴더 경로', value: ui.draft, 'aria-label': '예외로 추가할 경로',
     onInput: (e) => { ui.draft = e.target.value; },
     onKeydown: (e) => { if (e.key === 'Enter') add(); } });
-  const add = () => { const v = ui.draft.trim(); if (!v) return; ui.draft = ''; handlers.onAddExclusion(v); };
+  const add = () => { const v = ui.draft.trim(); if (!v) return; ui.draft = ''; input.value = ''; handlers.onAddExclusion(v); };
   const exclusions = h('details', { class: 'ex-panel', open: ui.exOpen, onToggle: (e) => { ui.exOpen = e.target.open; } }, [
     h('summary', { text: `예외 폴더 관리 (${vm.exclusions.length})` }),
     h('div', { class: 'ex-add' }, [input, h('button', { class: 'ghost', text: '추가', onClick: add })]),
@@ -63,4 +72,5 @@ export function render(root, vm, handlers) {
       exclusions,
     ]),
   );
+  root.querySelector('.scroll').scrollTop = prevScroll;
 }

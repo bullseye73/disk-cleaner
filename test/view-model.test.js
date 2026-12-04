@@ -65,3 +65,13 @@ test('예외 목록: 홈은 ~, 잠금 표시', () => {
   const vm = buildViewModel(base({ exclusions: ['/Users/me/.disk-cleaner', '/Users/me/keep'] }));
   assert.deepEqual(vm.exclusions.map((e) => [e.display, e.locked]), [['~/.disk-cleaner', true], ['~/keep', false]]);
 });
+
+import { chartRange } from '../src/ui/view-model.js';
+test('chartRange: 75%대 기록은 낮은 범위로, 높은 기록은 상한 95로 제한', () => {
+  assert.deepEqual(chartRange([{ t: 1, percent: 75 }, { t: 2, percent: 78 }]), { lo: 70, hi: 100 });
+  assert.deepEqual(chartRange([{ t: 1, percent: 40 }, { t: 2, percent: 52 }]), { lo: 35, hi: 100 });
+  assert.deepEqual(chartRange([{ t: 1, percent: 97 }]), { lo: 92, hi: 100 });
+  assert.deepEqual(chartRange([{ t: 1, percent: 99 }]), { lo: 94, hi: 100 });
+  assert.deepEqual(chartRange([{ t: 1, percent: 2 }]), { lo: 0, hi: 100 });
+  assert.deepEqual(chartRange([]), { lo: 70, hi: 100 });
+});

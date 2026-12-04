@@ -21,6 +21,13 @@ export function sample(list, max) {
   return out;
 }
 
+// 그래프 세로 범위: 최저 사용률 - 5% 아래부터 100%까지. 데이터가 없으면 70~100.
+export function chartRange(points) {
+  if (!points.length) return { lo: 70, hi: 100 };
+  const min = Math.min(...points.map((p) => p.percent));
+  return { lo: Math.min(95, Math.max(0, Math.floor(min - 5))), hi: 100 };
+}
+
 function chartPoints(history, now) {
   const rows = history.filter((r) => r.kind === 'df' && r.t >= now - DAY_MS).sort((a, b) => a.t - b.t);
   return sample(rows, MAX_POINTS).map((r) => ({ t: r.t, percent: r.percent }));

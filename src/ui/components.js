@@ -25,14 +25,16 @@ export function svg(tag, attrs = {}, children = []) {
   return node;
 }
 
+import { chartRange } from './view-model.js';
+
 const W = 480, H = 110, PAD = { l: 4, r: 30, t: 6, b: 6 };
 
-// 사용률 추이 그래프. 세로축은 70~100%, 90/95% 기준선을 그린다.
+// 사용률 추이 그래프. 세로축은 chartRange로 정하고, 범위 안에 든 90/95% 기준선을 그린다.
 export function buildChart(points, level) {
-  const lo = 70, hi = 100;
+  const { lo, hi } = chartRange(points);
   const y = (p) => PAD.t + ((hi - Math.min(hi, Math.max(lo, p))) / (hi - lo)) * (H - PAD.t - PAD.b);
   const root = svg('svg', { viewBox: `0 0 ${W} ${H}`, class: `chart level-${level}`, role: 'img', 'aria-label': '최근 24시간 디스크 사용률' });
-  for (const [v, cls] of [[90, 'warn'], [95, 'danger']]) {
+  for (const [v, cls] of [[90, 'warn'], [95, 'danger']].filter(([v]) => v >= lo && v <= hi)) {
     root.append(svg('line', { x1: PAD.l, x2: W - PAD.r, y1: y(v), y2: y(v), class: `guide ${cls}` }));
     root.append(svg('text', { x: W - PAD.r + 4, y: y(v) + 3, class: `guide-label ${cls}`, text: `${v}%` }));
   }
@@ -51,7 +53,7 @@ export function buildChart(points, level) {
 }
 
 // 후보 한 줄. 잠긴 항목은 🔒와 사유만, 체크박스 없음.
-export function candidateRow(c, { onToggle, onReveal, onAddExclusion, menuOpen, setMenu }) {
+export function candidateRow(c, { onToggle, onReveal, onAddExclusion }) {
   const left = c.locked
     ? h('span', { class: 'lock', text: '🔒', title: c.reason || '' })
     : h('input', { type: 'checkbox', checked: c.selected, 'aria-label': c.label, onChange: () => onToggle(c.path) });
@@ -61,13 +63,25 @@ export function candidateRow(c, { onToggle, onReveal, onAddExclusion, menuOpen, 
     c.locked && c.reason ? h('span', { class: 'reason', text: c.reason }) : null,
   ]);
   const tag = c.tier === 'growth' && c.growthBytes ? h('span', { class: 'tag', text: `+${c.growthText}/2주` }) : null;
-  const items = [h('button', { class: 'menu-item', text: 'Finder에서 보기', onClick: () => { setMenu(null); onReveal(c.path); } })];
-  if (!c.locked) items.push(h('button', { class: 'menu-item', text: '예외로 추가', onClick: () => { setMenu(null); onAddExclusion(c.path); } }));
-  const more = h('div', { class: 'more' }, [
-    h('button', { class: 'icon-btn', text: '⋯', 'aria-label': '더 보기', 'aria-expanded': String(menuOpen), onClick: () => setMenu(menuOpen ? null : c.path) }),
-    menuOpen ? h('div', { class: 'menu', role: 'menu' }, items) : null,
-  ]);
+  // 메뉴는 다시 그리지 않고 제자리에서 열고 닫는다(스크롤·포커스 유지).
+  const more = h('div', { class: 'more' });
+  const closeMenu = () => { more.querySelector('.menu')?.remove(); btn.setAttribute('aria-expanded', 'false'); };
+  const items = [h('button', { class: 'menu-item', text: 'Finder에서 보기', onClick: () => { closeMenu(); onReveal(c.path); } })];
+  if (!c.locked) items.push(h('button', { class: 'menu-item', text: '예외로 추가', onClick: () => { closeMenu(); onAddExclusion(c.path); } }));
+  const btn = h('button', { class: 'icon-btn', text: '⋯', 'aria-label': '더 보기', 'aria-expanded': 'false', onClick: () => {
+    const open = !!more.querySelector('.menu');
+    closeAllMenus(more.ownerDocument);
+    if (open) return;
+    more.append(h('div', { class: 'menu', role: 'menu' }, items));
+    btn.setAttribute('aria-expanded', 'true');
+  } });
+  more.append(btn);
   return h('li', { class: `row${c.locked ? ' locked' : ''}` }, [left, name, tag, h('span', { class: 'size', text: c.sizeText }), more]);
+}
+
+export function closeAllMenus(doc) {
+  doc.querySelectorAll('.menu').forEach((m) => m.remove());
+  doc.querySelectorAll('.icon-btn[aria-expanded="true"]').forEach((b) => b.setAttribute('aria-expanded', 'false'));
 }
 
 export function exclusionItem(e, onRemove) {
