@@ -9,17 +9,20 @@ import {
   isCompactDue, renderKey, withUsageError, trashCandidates, shouldScanOnOpen,
 } from './logic.js';
 
+export const EXCLUSIONS_BROKEN_TEXT =
+  '예외 폴더 목록 파일을 읽지 못했습니다 — 추천 항목을 자동 선택하지 않습니다. 예외를 바꾸면 기존 파일을 exclusions.json.broken 으로 백업한 뒤 새로 시작합니다.';
+
 const warn = (what) => (e) => console.warn(`[disk-cleaner] ${what}: ${e?.message ?? e}`);
 
 export function createMonitor({
-  home, rules, exclusions: initialExclusions, store, scanner,
+  home, rules, exclusions: initialExclusions, exclusionsBroken = false, store, scanner,
   notify, setTray, setBadge, view, trash, reveal,
   now = () => Date.now(), schedule = (fn, ms) => setTimeout(fn, ms),
 }) {
   const s = {
     usage: null, usageFailed: false, history: [], alertState: null,
     entries: [], trashed: [], candidates: { recommended: [], review: [] }, selection: new Set(),
-    exclusions: initialExclusions, lastResult: null, lastCompactAt: null, scanning: false, trashing: false,
+    exclusions: initialExclusions, exclusionsBroken: Boolean(exclusionsBroken), lastResult: null, lastCompactAt: null, scanning: false, trashing: false,
     lastDuAttemptAt: null, // 실패한 du도 포함: 실패해도 매 tick 다시 돌지 않게 한다.
     launchPending: true, // 이번 실행에서 처음 성공한 df가 "실행 시 알림"으로 판단된다.
   };
@@ -28,7 +31,7 @@ export function createMonitor({
 
   function recompute() {
     const growth = dropPaths(findGrowth(s.history, now()), s.trashed);
-    const next = classify({ entries: dropPaths(s.entries, s.trashed), growth, rules, exclusions: s.exclusions, home });
+    const next = classify({ entries: dropPaths(s.entries, s.trashed), growth, rules, exclusions: s.exclusions, home, exclusionsBroken: s.exclusionsBroken });
     s.selection = nextSelection(s.selection, s.candidates, next);
     s.candidates = next;
   }
@@ -42,6 +45,7 @@ export function createMonitor({
     } else {
       view.live(vm);
     }
+    view.notice?.(s.exclusionsBroken ? EXCLUSIONS_BROKEN_TEXT : null);
     setTray(vm);
     setBadge(badgeText(s.usage?.percent));
   }
@@ -119,7 +123,12 @@ export function createMonitor({
 
   async function updateExclusions(list) {
     s.exclusions = list;
-    await store.saveExclusions(list).catch(warn('예외 저장'));
+    try {
+      await store.saveExclusions(list); // 깨진 파일은 store가 백업한 뒤 새로 쓴다.
+      s.exclusionsBroken = false;
+    } catch (e) {
+      warn('예외 저장')(e);
+    }
     recompute();
     refresh();
   }

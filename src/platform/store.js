@@ -5,6 +5,7 @@ import { initialAlertState } from '../core/alerts.js';
 const isMissing = (e) => e?.code === 'ENOENT' || /^ENOENT/.test(String(e?.message ?? e));
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isRules = (v) => isObject(v) && Array.isArray(v.rules);
+const isExclusions = (v) => isObject(v) && Array.isArray(v.paths);
 const isRecord = (r) => isObject(r) && Number.isFinite(r.t) && (r.kind === 'df' || r.kind === 'du');
 const key = pathKey;
 
@@ -69,20 +70,28 @@ export function createStore({ fs, home, defaultRules }) {
     return r.broken ? defaultRules : r.value;
   }
 
+  // { paths, broken } — broken=true 이면 파일을 읽지 못한 것(잠긴 예외만 돌려준다).
   async function loadExclusions() {
     const locked = lockedExclusions(home);
-    const r = await readJson('exclusions.json');
-    const paths = Array.isArray(r.value?.paths) ? r.value.paths : [];
+    const r = await readJson('exclusions.json', isExclusions);
     const seen = new Set(locked.map(key));
-    const out = [...locked];
-    for (const p of paths) {
+    const paths = [...locked];
+    for (const p of r.value?.paths ?? []) {
       if (typeof p !== 'string') continue;
       const n = normalizePath(p, home);
       if (seen.has(key(n))) continue;
       seen.add(key(n));
-      out.push(n);
+      paths.push(n);
     }
-    return out;
+    return { paths, broken: Boolean(r.broken) };
+  }
+
+  // 깨진 exclusions.json은 덮어쓰기 전에 exclusions.json.broken 으로 옮겨 둔다.
+  // 옮기지 못하면 오류를 내고 쓰지 않는다(사용자 파일을 잃지 않게).
+  async function backupBrokenExclusions() {
+    const r = await readJson('exclusions.json', isExclusions);
+    if (!r.broken) return;
+    await fs.rename(file('exclusions.json'), file('exclusions.json.broken'));
   }
 
   async function saveExclusions(list) {
@@ -95,6 +104,7 @@ export function createStore({ fs, home, defaultRules }) {
       seen.add(key(n));
       paths.push(n);
     }
+    await backupBrokenExclusions();
     await writeJson('exclusions.json', { version: 1, paths });
   }
 

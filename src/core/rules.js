@@ -29,7 +29,8 @@ export function findRule(rules, path, siblings, home) {
 
 const byBytes = (a, b) => b.bytes - a.bytes;
 
-export function classify({ entries = [], growth = [], rules, exclusions = [], home }) {
+// exclusionsBroken: 예외 목록을 읽지 못했으면 safe 후보도 기본 선택하지 않는다(fail closed).
+export function classify({ entries = [], growth = [], rules, exclusions = [], home, exclusionsBroken = false }) {
   const items = new Map(); // pathKey(NFC·소문자) → { path, bytes, siblings, growthBytes }
   const key = (p) => pathKey(normalizePath(p, home));
   for (const e of entries) items.set(key(e.path), { path: normalizePath(e.path, home), bytes: e.bytes, siblings: e.siblings });
@@ -58,7 +59,7 @@ export function classify({ entries = [], growth = [], rules, exclusions = [], ho
       review.push({ ...base, tier: info ? 'info' : tier === 'safe' ? 'review' : tier, checked: false, locked: true,
         reason: info ? '사용자 폴더' : '예외 폴더 포함' });
     } else if (tier === 'safe') {
-      recommended.push({ ...base, tier, checked: true, locked: false, reason: null });
+      recommended.push({ ...base, tier, checked: !exclusionsBroken, locked: false, reason: null });
     } else {
       review.push({ ...base, tier, checked: false, locked: false, reason: null });
     }

@@ -82,13 +82,37 @@ test('loadExclusions는 잠긴 예외를 먼저, 중복 없이 합친다', async
   const { store } = mk({
     [`${dir}/exclusions.json`]: JSON.stringify({ version: 1, paths: ['/Users/u/x', '/users/u/X', locked[1].toUpperCase()] }),
   });
-  assert.deepEqual(await store.loadExclusions(), [...locked, '/Users/u/x']);
+  assert.deepEqual(await store.loadExclusions(), { paths: [...locked, '/Users/u/x'], broken: false });
 });
 
-test('exclusions.json이 없거나 깨져도 잠긴 예외만 돌려준다', quiet(async () => {
-  assert.deepEqual(await mk().store.loadExclusions(), lockedExclusions(home));
-  const { store } = mk({ [`${dir}/exclusions.json`]: 'nope' });
-  assert.deepEqual(await store.loadExclusions(), lockedExclusions(home));
+test('exclusions.json이 없으면 잠긴 예외만, broken=false', async () => {
+  assert.deepEqual(await mk().store.loadExclusions(), { paths: lockedExclusions(home), broken: false });
+});
+
+test('exclusions.json이 깨졌거나 형식이 다르면 잠긴 예외만, broken=true', quiet(async () => {
+  for (const text of ['nope', '[]', '{}', '{"paths":5}', 'null']) {
+    const { store } = mk({ [`${dir}/exclusions.json`]: text });
+    assert.deepEqual(await store.loadExclusions(), { paths: lockedExclusions(home), broken: true }, text);
+  }
+}));
+
+test('깨진 exclusions.json은 저장 전에 exclusions.json.broken 으로 백업한다', quiet(async () => {
+  const { fs, store } = mk({ [`${dir}/exclusions.json`]: '{"paths":["/Users/u/중요"' });
+  await store.loadExclusions();
+  await store.saveExclusions(['~/y']);
+  assert.equal(fs.files[`${dir}/exclusions.json.broken`], '{"paths":["/Users/u/중요"');
+  assert.deepEqual(JSON.parse(fs.files[`${dir}/exclusions.json`]), { version: 1, paths: ['/Users/u/y'] });
+  // 백업 뒤에는 정상 파일이므로 다음 저장은 백업을 덮어쓰지 않는다.
+  await store.saveExclusions(['~/z']);
+  assert.equal(fs.files[`${dir}/exclusions.json.broken`], '{"paths":["/Users/u/중요"');
+  assert.deepEqual(await store.loadExclusions(), { paths: [...lockedExclusions(home), '/Users/u/z'], broken: false });
+}));
+
+test('깨진 exclusions.json 백업이 실패하면 덮어쓰지 않고 오류를 낸다', quiet(async () => {
+  const { fs, store } = mk({ [`${dir}/exclusions.json`]: 'nope' });
+  fs.rename = async () => { throw new Error('EACCES'); };
+  await assert.rejects(store.saveExclusions(['~/y']));
+  assert.equal(fs.files[`${dir}/exclusions.json`], 'nope');
 }));
 
 // ---- fix round 1 ----

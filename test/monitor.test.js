@@ -11,8 +11,8 @@ const RULES = { rules: [{ pattern: '~/.npm/_cacache', tier: 'safe', label: 'npm 
 const NOW = 1_800_000_000_000;
 const usageAt = (percent) => ({ totalBytes: 100 * GiB, usedBytes: percent * GiB, availBytes: (100 - percent) * GiB, percent });
 
-function setup({ usages = [usageAt(94)], history = [], state = initialAlertState(), entries = [{ path: NPM, bytes: 2 * GiB }], trashResult, measureError, clock = { t: NOW } } = {}) {
-  const calls = { notify: [], full: [], live: [], tray: [], badge: [], measure: 0, readUsage: 0, saveState: [], saveExclusions: [], append: [], compact: 0, trash: [], scheduled: [] };
+function setup({ exclusionsBroken, saveExclusionsError, usages = [usageAt(94)], history = [], state = initialAlertState(), entries = [{ path: NPM, bytes: 2 * GiB }], trashResult, measureError, clock = { t: NOW } } = {}) {
+  const calls = { notify: [], full: [], live: [], tray: [], badge: [], measure: 0, readUsage: 0, saveState: [], saveExclusions: [], append: [], compact: 0, trash: [], scheduled: [], notice: [] };
   const queue = [...usages];
   const scanner = {
     async readUsage() { calls.readUsage++; const u = queue.length > 1 ? queue.shift() : queue[0]; if (u instanceof Error) throw u; return u; },
@@ -24,14 +24,14 @@ function setup({ usages = [usageAt(94)], history = [], state = initialAlertState
     async appendRecord(r) { calls.append.push(r); },
     async compactHistory() { calls.compact++; },
     async saveState(s) { calls.saveState.push(s); },
-    async saveExclusions(l) { calls.saveExclusions.push(l); },
+    async saveExclusions(l) { calls.saveExclusions.push(l); if (saveExclusionsError) throw saveExclusionsError; },
   };
   const m = createMonitor({
-    home: HOME, rules: RULES, exclusions: [], store, scanner,
+    home: HOME, rules: RULES, exclusions: [], exclusionsBroken, store, scanner,
     notify: (b) => calls.notify.push(b),
     setTray: (vm) => calls.tray.push(vm.trayTitle),
     setBadge: (t) => calls.badge.push(t),
-    view: { full: (vm, handlers) => calls.full.push({ vm, handlers }), live: (vm) => calls.live.push(vm), busy: () => {} },
+    view: { full: (vm, handlers) => calls.full.push({ vm, handlers }), live: (vm) => calls.live.push(vm), busy: () => {}, notice: (t) => calls.notice.push(t) },
     trash: async (cands, opts) => { calls.trash.push({ cands, opts }); return trashResult ?? { moved: [], failed: [] }; },
     reveal: () => {},
     now: () => clock.t,
@@ -178,4 +178,30 @@ test('창 열기: 마지막 du가 1시간보다 오래됐을 때만 스캔한다
   clock.t += 31 * 60e3;
   await m.onWindowOpen();
   assert.equal(calls.measure, 2);
+});
+
+test('예외 파일이 깨졌으면 안내를 보이고 추천도 선택하지 않다가, 저장(백업)에 성공하면 해제한다', async () => {
+  const { m, calls } = setup({ exclusionsBroken: true });
+  await m.start();
+  assert.match(calls.notice.at(-1), /예외 폴더 목록 파일을 읽지 못했습니다/);
+  assert.equal(lastFull(calls).vm.recommended[0].selected, false);
+  await lastFull(calls).handlers.onAddExclusion('~/x');
+  assert.equal(calls.notice.at(-1), null);
+});
+
+test('예외 파일이 깨진 상태에서 저장이 실패하면 안내와 fail closed를 유지한다', async () => {
+  const orig = console.warn; console.warn = () => {};
+  try {
+    const { m, calls } = setup({ exclusionsBroken: true, saveExclusionsError: new Error('EACCES') });
+    await m.start();
+    await lastFull(calls).handlers.onAddExclusion('~/x');
+    assert.match(calls.notice.at(-1), /예외 폴더 목록 파일을 읽지 못했습니다/);
+    assert.equal(lastFull(calls).vm.recommended[0].selected, false);
+  } finally { console.warn = orig; }
+});
+
+test('예외 파일이 정상이면 안내는 null', async () => {
+  const { m, calls } = setup();
+  await m.start();
+  assert.equal(calls.notice.at(-1), null);
 });

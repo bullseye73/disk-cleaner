@@ -95,3 +95,11 @@ test('classify: 같은 경로의 NFC·NFD 항목은 하나로 합친다', () => 
   assert.equal(all(r).length, 1);
   assert.equal(all(r)[0].growthBytes, 50);
 });
+
+test('classify: exclusionsBroken이면 safe 후보도 기본 선택하지 않는다(fail closed)', () => {
+  const entries = [{ path: '/Users/u/.npm/_cacache', bytes: 100 }];
+  assert.equal(run({ entries }).recommended[0].checked, true);
+  const r = run({ entries, exclusionsBroken: true });
+  assert.equal(r.recommended.length, 1);
+  assert.equal(r.recommended[0].checked, false);
+});

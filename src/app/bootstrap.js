@@ -78,13 +78,16 @@ async function resolvePermissions(root, desktop) {
   }
 }
 
-// 꺼진 기능(알림·메뉴바) 안내 줄. 한 노드를 유지하며 내용만 바꾼다. 비어 있으면 숨긴다.
+// 안내 줄: 꺼진 기능(알림·메뉴바)과 앱 상태 메시지(예: 예외 파일 손상). 한 노드를 유지하며 내용만 바꾼다. 비어 있으면 숨긴다.
 function createNotice(desktop, onPlan) {
   const el = h('div', { class: 'notice', role: 'status' });
-  const update = (plan) => {
-    el.hidden = plan.off.length === 0;
+  let plan = permissionPlan(null);
+  let message = null;
+  const draw = () => {
+    el.hidden = plan.off.length === 0 && !message;
     el.replaceChildren(...[
-      h('span', { text: `꺼진 기능: ${plan.off.join(', ')}` }),
+      message ? h('span', { text: message }) : null,
+      plan.off.length ? h('span', { text: `꺼진 기능: ${plan.off.join(', ')}` }) : null,
       plan.toRequest.length ? h('button', { class: 'ghost', text: '권한 허용', onClick: async () => {
         await attempt('permissions.request', () => desktop.permissions.request(plan.toRequest));
         const next = await readPlan(desktop);
@@ -94,10 +97,16 @@ function createNotice(desktop, onPlan) {
       plan.anyDenied ? h('button', { class: 'ghost', text: '권한 설정 열기', onClick: () => attempt('permissions.manage', () => desktop.permissions.manage()) }) : null,
     ].filter(Boolean));
   };
-  return { el, update };
+  const update = (next) => { plan = next; draw(); };
+  const setMessage = (text) => {
+    if ((text ?? null) === message) return;
+    message = text ?? null;
+    draw();
+  };
+  return { el, update, setMessage };
 }
 
-function createView(root, notice) {
+function createView(root, notice, setNotice) {
   let busy = false;
   const applyBusy = () => {
     const b = root.querySelector('[data-region="header"] .ghost');
@@ -111,6 +120,7 @@ function createView(root, notice) {
     },
     live: (vm) => updateLive(root, vm),
     busy(on) { busy = on; applyBusy(); },
+    notice: (text) => setNotice?.(text),
   };
 }
 
@@ -132,7 +142,7 @@ export async function boot(root, { defaultRules }) {
   gate(root, { title: 'Disk Cleaner', lines: ['디스크 사용량을 확인하는 중…'] });
   const store = createStore({ fs: desktop.fs, home, defaultRules });
   const scanner = createScanner({ childProcess: desktop.childProcess, fs: desktop.fs, home });
-  const [rules, exclusions] = await Promise.all([store.loadRules(), store.loadExclusions()]);
+  const [rules, ex] = await Promise.all([store.loadRules(), store.loadExclusions()]);
   // 알림·메뉴바는 나중에 허용될 수 있으므로 현재 상태를 담아 두고 호출할 때 확인한다.
   const features = { notifications: plan.notifications, menuBar: plan.menuBar };
   let trayIcon = null;
@@ -152,11 +162,11 @@ export async function boot(root, { defaultRules }) {
   notice.update(plan);
 
   monitor = createMonitor({
-    home, rules, exclusions, store, scanner,
+    home, rules, exclusions: ex.paths, exclusionsBroken: ex.broken, store, scanner,
     notify: (body) => { if (features.notifications) attempt('notification.show', () => desktop.notification.show({ body })); },
     setTray: (vm) => { if (features.menuBar) attempt('tray.set', () => setTray(vm)); },
     setBadge: (text) => attempt('dock.setBadge', () => setBadge(text)),
-    view: createView(root, notice.el),
+    view: createView(root, notice.el, notice.setMessage),
     trash: (candidates, opts) => trashSelected(candidates, { shell: desktop.shell, fs: desktop.fs, ...opts }),
     reveal: (path) => attempt('showItemInFolder', () => desktop.shell.showItemInFolder(path)),
   });
