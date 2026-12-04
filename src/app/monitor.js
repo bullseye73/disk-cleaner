@@ -5,8 +5,8 @@ import { classify } from '../core/rules.js';
 import { addExclusion, removeExclusion } from '../core/paths.js';
 import { buildViewModel } from '../ui/view-model.js';
 import {
-  dfRecord, duRecord, lastDuAt, latestDuEntries, dropPaths, nextSelection, badgeText,
-  isCompactDue, renderKey, withUsageError, trashCandidates,
+  dfRecord, duRecord, lastDuActivity, latestDuEntries, dropPaths, nextSelection, badgeText,
+  isCompactDue, renderKey, withUsageError, trashCandidates, shouldScanOnOpen,
 } from './logic.js';
 
 const warn = (what) => (e) => console.warn(`[disk-cleaner] ${what}: ${e?.message ?? e}`);
@@ -20,7 +20,10 @@ export function createMonitor({
     usage: null, usageFailed: false, history: [], alertState: null,
     entries: [], trashed: [], candidates: { recommended: [], review: [] }, selection: new Set(),
     exclusions: initialExclusions, lastResult: null, lastCompactAt: null, scanning: false, trashing: false,
+    lastDuAttemptAt: null, // 실패한 du도 포함: 실패해도 매 tick 다시 돌지 않게 한다.
+    launchPending: true, // 이번 실행에서 처음 성공한 df가 "실행 시 알림"으로 판단된다.
   };
+  const duActivity = () => lastDuActivity(s.history, s.lastDuAttemptAt);
   let renderedKey = null;
 
   function recompute() {
@@ -49,7 +52,7 @@ export function createMonitor({
   };
 
   // df 측정 → 기록 → 알림 판단. 읽기 실패면 알림 판단을 건너뛰고 상태를 그대로 둔다.
-  async function sampleUsage({ isLaunch }) {
+  async function sampleUsage() {
     try {
       s.usage = await scanner.readUsage();
       s.usageFailed = false;
@@ -61,7 +64,8 @@ export function createMonitor({
     const t = now();
     record(dfRecord(s.usage, t));
     const spike = detectSpike(s.history, t);
-    const { state, messages } = evaluateAlerts(s.alertState, { ...s.usage, spike }, { isLaunch });
+    const { state, messages } = evaluateAlerts(s.alertState, { ...s.usage, spike }, { isLaunch: s.launchPending });
+    s.launchPending = false;
     if (JSON.stringify(state) !== JSON.stringify(s.alertState)) {
       s.alertState = state;
       store.saveState(state).catch(warn('알림 상태 저장'));
@@ -72,6 +76,7 @@ export function createMonitor({
   async function scan() {
     if (s.scanning) return;
     s.scanning = true;
+    s.lastDuAttemptAt = now();
     view.busy?.(true);
     try {
       const { entries } = await scanner.measure(rules);
@@ -100,11 +105,11 @@ export function createMonitor({
 
   async function tick() {
     try {
-      await sampleUsage({ isLaunch: false });
+      await sampleUsage();
       maybeCompact();
       refresh();
       // du는 오래 걸리므로 기다리지 않는다. 끝나면 scan()이 다시 그린다.
-      if (!s.scanning && isDuScanDue(lastDuAt(s.history), now())) scan();
+      if (!s.scanning && isDuScanDue(duActivity(), now())) scan().catch(warn('du'));
     } catch (e) {
       warn('tick')(e);
     } finally {
@@ -137,7 +142,7 @@ export function createMonitor({
         const result = await trash(trashCandidates(s.candidates, s.selection), { exclusions: s.exclusions, home });
         s.lastResult = result;
         s.trashed = [...s.trashed, ...result.moved.map((m) => m.path)];
-        await sampleUsage({ isLaunch: false });
+        await sampleUsage();
         recompute();
         refresh();
       } catch (e) {
@@ -153,14 +158,19 @@ export function createMonitor({
     s.history = await store.loadHistory();
     s.entries = latestDuEntries(s.history);
     maybeCompact();
-    await sampleUsage({ isLaunch: true });
+    await sampleUsage();
     recompute();
     refresh();
     // du는 몇 분 걸릴 수 있으므로 df 감시를 먼저 예약한다.
-    const scanning = isDuScanDue(lastDuAt(s.history), now()) ? scan() : null;
+    const scanning = isDuScanDue(duActivity(), now()) ? scan() : null;
     scheduleTick();
     await scanning;
   }
 
-  return { start, handlers };
+  // 창을 열 때(트레이 "앱 열기"): 마지막 du 활동이 1시간보다 오래됐으면 스캔한다.
+  async function onWindowOpen() {
+    if (shouldScanOnOpen({ lastActivity: duActivity(), now: now(), scanning: s.scanning })) await scan();
+  }
+
+  return { start, handlers, onWindowOpen, refresh };
 }

@@ -17,6 +17,18 @@ export const lastDuAt = (history) => latestDu(history)?.t ?? null;
 
 export const latestDuEntries = (history) => latestDu(history)?.entries ?? [];
 
+// 마지막 du 기록과 마지막 du 시도(실패 포함) 중 늦은 시각. 둘 다 없으면 null.
+export function lastDuActivity(history, attemptAt) {
+  const t = lastDuAt(history);
+  if (t == null) return attemptAt ?? null;
+  return attemptAt == null ? t : Math.max(t, attemptAt);
+}
+
+const OPEN_SCAN_MS = 3600e3;
+// 창을 열 때 du: 스캔 중이 아니고 마지막 du 활동이 1시간보다 오래됐으면.
+export const shouldScanOnOpen = ({ lastActivity, now, scanning }) =>
+  !scanning && (lastActivity == null || now - lastActivity > OPEN_SCAN_MS);
+
 // 옮긴 경로(와 그 하위)를 목록에서 뺀다. 경로 비교는 대소문자를 무시한다.
 export const dropPaths = (list, paths) =>
   paths.length === 0 ? list : list.filter((e) => !paths.some((p) => isUnder(e.path, p)));
@@ -64,7 +76,7 @@ export function permissionPlan(states) {
     canScan: granted('full-access'),
     notifications: granted('notifications'),
     menuBar: granted('menu-bar'),
-    off: FEATURES.filter(([n]) => s[n] !== 'granted' && s[n] !== 'prompt').map(([, label]) => label),
+    off: FEATURES.filter(([n]) => s[n] !== 'granted').map(([, label]) => label),
     anyDenied: PERMISSIONS.some((n) => s[n] === 'denied'),
   };
 }
@@ -86,12 +98,19 @@ export const trashCandidates = (candidates, selection) =>
   allOf(candidates).map((c) => ({ ...c, checked: selection.has(c.path) }));
 
 // 키가 바뀔 때만 fn을 부른다(트레이·배지를 같은 값으로 반복 설정하지 않게).
+// fn이 성공한 뒤에만 키를 기록하므로, 실패한 호출은 다음에 다시 시도한다.
 export function dedupe(fn, keyOf = JSON.stringify) {
   let last;
-  return (value) => {
+  let pending; // 진행 중인 호출의 키: 끝나기 전에 같은 값이 와도 다시 부르지 않는다.
+  return async (value) => {
     const k = keyOf(value);
-    if (k === last) return;
-    last = k;
-    return fn(value);
+    if (k === last || k === pending) return;
+    pending = k;
+    try {
+      await fn(value);
+      last = k;
+    } finally {
+      if (pending === k) pending = undefined;
+    }
   };
 }

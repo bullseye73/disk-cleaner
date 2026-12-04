@@ -133,3 +133,40 @@ test('dedupe: 같은 값이면 다시 호출하지 않는다', async () => {
   f({ k: 1 }); f({ k: 1 }); f({ k: 2 }); f({ k: 1 });
   assert.deepEqual(seen.map((v) => v.k), [1, 2, 1]);
 });
+
+test('dedupe: 호출이 실패하면 키를 기록하지 않아 다음에 다시 시도한다', async () => {
+  const { dedupe } = await import('../src/app/logic.js');
+  let n = 0;
+  let fail = true;
+  const f = dedupe(async () => { n++; if (fail) throw new Error('EAGAIN'); }, (v) => v);
+  await assert.rejects(f('94%'));
+  fail = false;
+  await f('94%');
+  await f('94%');
+  assert.equal(n, 2);
+});
+
+test('permissionPlan: 전체 접근만 허용되면 알림이 prompt여도 스캔 가능, 꺼진 기능과 요청 대상에 알림', () => {
+  const p = permissionPlan({ 'full-access': 'granted', notifications: 'prompt', 'menu-bar': 'granted' });
+  assert.equal(p.canScan, true);
+  assert.deepEqual(p.toRequest, ['notifications']);
+  assert.deepEqual(p.off, ['알림']);
+  assert.equal(p.anyDenied, false);
+});
+
+test('lastDuActivity: 마지막 du 기록과 시도 중 늦은 쪽', async () => {
+  const { lastDuActivity } = await import('../src/app/logic.js');
+  assert.equal(lastDuActivity([], null), null);
+  assert.equal(lastDuActivity([{ t: 5, kind: 'du', entries: [] }], null), 5);
+  assert.equal(lastDuActivity([{ t: 5, kind: 'du', entries: [] }], 9), 9);
+  assert.equal(lastDuActivity([], 3), 3);
+});
+
+test('shouldScanOnOpen: 스캔 중이 아니고 마지막 du 활동이 1시간보다 오래됐으면 true', async () => {
+  const { shouldScanOnOpen } = await import('../src/app/logic.js');
+  const H = 3600e3;
+  assert.equal(shouldScanOnOpen({ lastActivity: null, now: 0, scanning: false }), true);
+  assert.equal(shouldScanOnOpen({ lastActivity: 0, now: H, scanning: false }), false);
+  assert.equal(shouldScanOnOpen({ lastActivity: 0, now: H + 1, scanning: false }), true);
+  assert.equal(shouldScanOnOpen({ lastActivity: null, now: 0, scanning: true }), false);
+});

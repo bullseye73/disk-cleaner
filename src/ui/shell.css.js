@@ -12,4 +12,5 @@ export const SHELL_STYLES = `
 
 .notice { display: flex; align-items: center; gap: 10px; margin: 0 16px 8px; padding: 6px 10px; border-left: 3px solid var(--warn); background: var(--surface); border-radius: 0 6px 6px 0; font-size: 12px; }
 .notice span { flex: 1; color: var(--muted); }
+.notice[hidden] { display: none; }
 `;

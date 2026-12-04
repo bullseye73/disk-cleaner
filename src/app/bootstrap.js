@@ -57,17 +57,18 @@ async function readPlan(desktop) {
   try { return permissionPlan(await desktop.permissions.state()); } catch (e) { warn('permissions.state')(e); return permissionPlan(null); }
 }
 
-// prompt가 남아 있으면 클릭으로 요청하고, 전체 접근이 없으면 설정을 열게 한다. 스캔할 수 있을 때 plan을 돌려준다.
+// 전체 접근이 생길 때까지만 막는다(prompt면 클릭으로 요청, 그 밖이면 설정 열기).
+// 알림·메뉴바가 prompt/denied여도 스캔은 계속하고, 안내 줄에서 따로 허용하게 한다.
 async function resolvePermissions(root, desktop) {
   for (;;) {
     const plan = await readPlan(desktop);
-    if (plan.toRequest.length) {
+    if (plan.canScan) return plan;
+    if (plan.toRequest.includes('full-access')) {
       await waitForClick(root, { title: '권한이 필요합니다', lines: ['디스크를 검사·정리하고, 사용률을 메뉴바와 알림으로 알려 주려면 아래 권한을 허용하세요.'],
         list: ['전체 접근: 디스크 사용량 측정과 휴지통 이동', '알림: 90%·95%를 넘거나 급증할 때', '메뉴바: 사용률 표시'],
         buttons: [{ label: '권한 허용', primary: true, onClick: () => attempt('permissions.request', () => desktop.permissions.request(plan.toRequest)) }] });
       continue;
     }
-    if (plan.canScan) return plan;
     await waitForClick(root, { title: '디스크를 검사할 수 없습니다', lines: ['전체 접근 권한이 없어 사용량을 측정하거나 정리할 수 없습니다. 권한 설정에서 켠 뒤 다시 확인하세요.'],
       list: plan.off.map((f) => `꺼진 기능: ${f}`),
       buttons: [
@@ -77,12 +78,23 @@ async function resolvePermissions(root, desktop) {
   }
 }
 
-function featureNotice(plan, desktop) {
-  if (!plan.off.length) return null;
-  return h('div', { class: 'notice', role: 'status' }, [
-    h('span', { text: `꺼진 기능: ${plan.off.join(', ')}` }),
-    plan.anyDenied ? h('button', { class: 'ghost', text: '권한 설정 열기', onClick: () => attempt('permissions.manage', () => desktop.permissions.manage()) }) : null,
-  ]);
+// 꺼진 기능(알림·메뉴바) 안내 줄. 한 노드를 유지하며 내용만 바꾼다. 비어 있으면 숨긴다.
+function createNotice(desktop, onPlan) {
+  const el = h('div', { class: 'notice', role: 'status' });
+  const update = (plan) => {
+    el.hidden = plan.off.length === 0;
+    el.replaceChildren(...[
+      h('span', { text: `꺼진 기능: ${plan.off.join(', ')}` }),
+      plan.toRequest.length ? h('button', { class: 'ghost', text: '권한 허용', onClick: async () => {
+        await attempt('permissions.request', () => desktop.permissions.request(plan.toRequest));
+        const next = await readPlan(desktop);
+        update(next);
+        onPlan(next);
+      } }) : null,
+      plan.anyDenied ? h('button', { class: 'ghost', text: '권한 설정 열기', onClick: () => attempt('permissions.manage', () => desktop.permissions.manage()) }) : null,
+    ].filter(Boolean));
+  };
+  return { el, update };
 }
 
 function createView(root, notice) {
@@ -121,18 +133,30 @@ export async function boot(root, { defaultRules }) {
   const store = createStore({ fs: desktop.fs, home, defaultRules });
   const scanner = createScanner({ childProcess: desktop.childProcess, fs: desktop.fs, home });
   const [rules, exclusions] = await Promise.all([store.loadRules(), store.loadExclusions()]);
-  const trayIcon = plan.menuBar ? drawTrayIcon() : null;
-  const openWindow = () => attempt('window.show', () => desktop.window.show());
+  // 알림·메뉴바는 나중에 허용될 수 있으므로 현재 상태를 담아 두고 호출할 때 확인한다.
+  const features = { notifications: plan.notifications, menuBar: plan.menuBar };
+  let trayIcon = null;
+  let monitor = null;
+  const openWindow = () => {
+    attempt('window.show', () => desktop.window.show());
+    monitor?.onWindowOpen().catch(warn('창 열기 스캔'));
+  };
+  // dedupe는 성공한 호출만 기억하므로 실패한 tray.set·setBadge는 다음 갱신 때 다시 시도된다.
+  const setTray = dedupe((vm) => desktop.tray.set(trayOptions(vm, trayIcon ??= drawTrayIcon(), { onOpen: openWindow })),
+    (vm) => JSON.stringify([vm.trayTitle, vm.trayMenu]));
+  const setBadge = dedupe((text) => desktop.app.dock.setBadge(text), String);
+  const notice = createNotice(desktop, (next) => {
+    Object.assign(features, { notifications: next.notifications, menuBar: next.menuBar });
+    monitor?.refresh();
+  });
+  notice.update(plan);
 
-  const monitor = createMonitor({
+  monitor = createMonitor({
     home, rules, exclusions, store, scanner,
-    notify: plan.notifications ? (body) => attempt('notification.show', () => desktop.notification.show({ body })) : () => {},
-    setTray: plan.menuBar
-      ? dedupe((vm) => attempt('tray.set', () => desktop.tray.set(trayOptions(vm, trayIcon, { onOpen: openWindow }))),
-        (vm) => JSON.stringify([vm.trayTitle, vm.trayMenu]))
-      : () => {},
-    setBadge: dedupe((text) => attempt('dock.setBadge', () => desktop.app.dock.setBadge(text)), String),
-    view: createView(root, featureNotice(plan, desktop)),
+    notify: (body) => { if (features.notifications) attempt('notification.show', () => desktop.notification.show({ body })); },
+    setTray: (vm) => { if (features.menuBar) attempt('tray.set', () => setTray(vm)); },
+    setBadge: (text) => attempt('dock.setBadge', () => setBadge(text)),
+    view: createView(root, notice.el),
     trash: (candidates, opts) => trashSelected(candidates, { shell: desktop.shell, fs: desktop.fs, ...opts }),
     reveal: (path) => attempt('showItemInFolder', () => desktop.shell.showItemInFolder(path)),
   });

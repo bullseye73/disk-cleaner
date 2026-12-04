@@ -11,12 +11,12 @@ const RULES = { rules: [{ pattern: '~/.npm/_cacache', tier: 'safe', label: 'npm 
 const NOW = 1_800_000_000_000;
 const usageAt = (percent) => ({ totalBytes: 100 * GiB, usedBytes: percent * GiB, availBytes: (100 - percent) * GiB, percent });
 
-function setup({ usages = [usageAt(94)], history = [], state = initialAlertState(), entries = [{ path: NPM, bytes: 2 * GiB }], trashResult } = {}) {
+function setup({ usages = [usageAt(94)], history = [], state = initialAlertState(), entries = [{ path: NPM, bytes: 2 * GiB }], trashResult, measureError, clock = { t: NOW } } = {}) {
   const calls = { notify: [], full: [], live: [], tray: [], badge: [], measure: 0, readUsage: 0, saveState: [], saveExclusions: [], append: [], compact: 0, trash: [], scheduled: [] };
   const queue = [...usages];
   const scanner = {
     async readUsage() { calls.readUsage++; const u = queue.length > 1 ? queue.shift() : queue[0]; if (u instanceof Error) throw u; return u; },
-    async measure() { calls.measure++; return { entries }; },
+    async measure() { calls.measure++; if (measureError) throw measureError; return { entries }; },
   };
   const store = {
     async loadState() { return state; },
@@ -34,7 +34,7 @@ function setup({ usages = [usageAt(94)], history = [], state = initialAlertState
     view: { full: (vm, handlers) => calls.full.push({ vm, handlers }), live: (vm) => calls.live.push(vm), busy: () => {} },
     trash: async (cands, opts) => { calls.trash.push({ cands, opts }); return trashResult ?? { moved: [], failed: [] }; },
     reveal: () => {},
-    now: () => NOW,
+    now: () => clock.t,
     schedule: (fn, ms) => calls.scheduled.push({ fn, ms }),
   });
   return { m, calls };
@@ -144,5 +144,38 @@ test('다시 스캔: du를 다시 측정한다', async () => {
   const { m, calls } = setup();
   await m.start();
   await lastFull(calls).handlers.onRescan();
+  assert.equal(calls.measure, 2);
+});
+
+test('du 실패 후 다음 tick에서 du를 다시 돌리지 않는다', async () => {
+  const { m, calls } = setup({ measureError: new Error('EAGAIN') });
+  await m.start();
+  assert.equal(calls.measure, 1);
+  await calls.scheduled.at(-1).fn();
+  await calls.scheduled.at(-1).fn();
+  assert.equal(calls.measure, 1);
+});
+
+test('첫 df가 실패하면 처음 성공한 측정이 실행 시 알림으로 판단된다', async () => {
+  const state = { notifiedLevel: 90, spikeActive: false }; // 지난 실행에서 이미 알림
+  const { m, calls } = setup({ usages: [new Error('df'), usageAt(94), usageAt(94)], state });
+  await m.start();
+  assert.equal(calls.notify.length, 0);
+  await calls.scheduled.at(-1).fn();
+  assert.equal(calls.notify.length, 1, '실행 시 알림은 다시 알린다');
+  await calls.scheduled.at(-1).fn();
+  assert.equal(calls.notify.length, 1, '이후 같은 단계는 다시 알리지 않는다');
+});
+
+test('창 열기: 마지막 du가 1시간보다 오래됐을 때만 스캔한다', async () => {
+  const clock = { t: NOW };
+  const { m, calls } = setup({ clock });
+  await m.start();
+  assert.equal(calls.measure, 1);
+  clock.t += 30 * 60e3;
+  await m.onWindowOpen();
+  assert.equal(calls.measure, 1);
+  clock.t += 31 * 60e3;
+  await m.onWindowOpen();
   assert.equal(calls.measure, 2);
 });
