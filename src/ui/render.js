@@ -3,6 +3,21 @@ import { h, buildChart, candidateRow, exclusionItem } from './components.js';
 // 화면 상태(펼침)는 DOM이 아니라 이 모듈 안에 둬서 다시 그려도 유지한다.
 const ui = { menu: null, exOpen: false, draft: '' };
 
+const meterWidth = (vm) => parseInt(vm.header.percentText, 10) || 0;
+
+// df 갱신용: 헤더 수치와 그래프만 제자리에서 바꾼다. 목록·선택·예외 입력(포커스)은 건드리지 않는다.
+export function updateLive(root, vm) {
+  const head = root.querySelector('[data-region="header"]');
+  if (head) {
+    head.className = `head level-${vm.header.level}`;
+    head.querySelector('.big').textContent = vm.header.percentText;
+    head.querySelector('.free').textContent = vm.header.freeText;
+    head.querySelector('.meter i').style.width = `${meterWidth(vm)}%`;
+  }
+  const chart = root.querySelector('[data-region="chart"]');
+  if (chart) chart.replaceChildren(buildChart(vm.chart.points, vm.header.level));
+}
+
 export function render(root, vm, handlers) {
   const redraw = () => render(root, vm, handlers);
   const setMenu = (p) => { ui.menu = p; redraw(); };
@@ -14,11 +29,11 @@ export function render(root, vm, handlers) {
     h('ul', { class: 'rows' }, rows.map((c) => candidateRow(c, rowCtx(c)))),
   ]);
 
-  const header = h('header', { class: `head level-${vm.header.level}` }, [
+  const header = h('header', { class: `head level-${vm.header.level}`, 'data-region': 'header' }, [
     h('div', { class: 'big', text: vm.header.percentText }),
     h('div', { class: 'meta' }, [h('span', { class: 'title', text: '디스크 사용률' }), h('span', { class: 'free', text: vm.header.freeText })]),
     h('button', { class: 'ghost', text: '다시 스캔', onClick: () => handlers.onRescan() }),
-    h('div', { class: 'meter', role: 'presentation' }, [h('i', { style: `width:${parseInt(vm.header.percentText, 10) || 0}%` })]),
+    h('div', { class: 'meter', role: 'presentation' }, [h('i', { style: `width:${meterWidth(vm)}%` })]),
   ]);
 
   const input = h('input', { type: 'text', class: 'path-input', placeholder: '~/폴더 경로', value: ui.draft, 'aria-label': '예외로 추가할 경로',
@@ -36,7 +51,7 @@ export function render(root, vm, handlers) {
 
   root.replaceChildren(
     header,
-    h('div', { class: 'chart-wrap' }, [buildChart(vm.chart.points, vm.header.level)]),
+    h('div', { class: 'chart-wrap', 'data-region': 'chart' }, [buildChart(vm.chart.points, vm.header.level)]),
     h('main', { class: 'scroll' }, [
       section('추천 정리', vm.recommended, '지워도 다시 만들어집니다.'),
       section('확인 필요', vm.review, '직접 확인한 뒤 선택하세요.'),
