@@ -5,6 +5,11 @@ import { initialAlertState } from '../core/alerts.js';
 const isMissing = (e) => e?.code === 'ENOENT' || /^ENOENT/.test(String(e?.message ?? e));
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isRules = (v) => isObject(v) && Array.isArray(v.rules);
+const isStrings = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string');
+// 규칙 하나: 문자열 pattern, tier 'safe'|'review', 문자열 label. exclude·requiresSibling은 있으면 형식 확인.
+const isRule = (r) => isObject(r) && typeof r.pattern === 'string' && (r.tier === 'safe' || r.tier === 'review') &&
+  typeof r.label === 'string' && (r.exclude === undefined || isStrings(r.exclude)) &&
+  (r.requiresSibling === undefined || typeof r.requiresSibling === 'string');
 const isExclusions = (v) => isObject(v) && Array.isArray(v.paths);
 const isRecord = (r) => isObject(r) && Number.isFinite(r.t) && (r.kind === 'df' || r.kind === 'du');
 const key = pathKey;
@@ -67,7 +72,13 @@ export function createStore({ fs, home, defaultRules }) {
       }
       return defaultRules;
     }
-    return r.broken ? defaultRules : r.value;
+    if (r.broken) return defaultRules;
+    const valid = r.value.rules.filter(isRule);
+    if (valid.length !== r.value.rules.length && !warned.has('rules.json(규칙)')) {
+      warned.add('rules.json(규칙)');
+      console.warn(`[disk-cleaner] rules.json 에서 형식이 잘못된 규칙 ${r.value.rules.length - valid.length}개를 건너뜁니다`);
+    }
+    return { ...r.value, rules: valid };
   }
 
   // { paths, broken } — broken=true 이면 파일을 읽지 못한 것(잠긴 예외만 돌려준다).

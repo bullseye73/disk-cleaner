@@ -191,3 +191,18 @@ test('첫 실행 rules.json 쓰기가 실패해도 기본 규칙을 돌려준다
   assert.deepEqual(await createStore({ fs, home, defaultRules }).loadRules(), defaultRules);
   assert.equal(warns.length, 1);
 }));
+
+test('rules.json의 잘못된 규칙은 한 번 경고하고 빼고, 나머지는 쓴다', quiet(async (warns) => {
+  const good = { pattern: '~/.npm/_cacache', tier: 'safe', label: 'npm' };
+  const rules = { version: 1, projectRoots: ['~/w'], rules: [
+    good, null, 5, { pattern: 3, tier: 'safe', label: 'a' }, { pattern: '~/a', tier: 'maybe', label: 'a' },
+    { pattern: '~/a', tier: 'review' }, { pattern: '~/b', tier: 'review', label: 'b', exclude: [1] },
+    { pattern: '~/c', tier: 'review', label: 'c', exclude: ['x*'] },
+  ] };
+  const { store } = mk({ [`${dir}/rules.json`]: JSON.stringify(rules) });
+  const r = await store.loadRules();
+  assert.deepEqual(r, { ...rules, rules: [good, { pattern: '~/c', tier: 'review', label: 'c', exclude: ['x*'] }] });
+  assert.equal(warns.length, 1);
+  await store.loadRules();
+  assert.equal(warns.length, 1);
+}));
