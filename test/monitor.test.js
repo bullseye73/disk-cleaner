@@ -11,12 +11,12 @@ const RULES = { rules: [{ pattern: '~/.npm/_cacache', tier: 'safe', label: 'npm 
 const NOW = 1_800_000_000_000;
 const usageAt = (percent) => ({ totalBytes: 100 * GiB, usedBytes: percent * GiB, availBytes: (100 - percent) * GiB, percent });
 
-function setup({ rules = RULES, resolveExclusions, exclusionsBroken, saveExclusionsError, usages = [usageAt(94)], history = [], state = initialAlertState(), entries = [{ path: NPM, bytes: 2 * GiB }], trashResult, measureError, clock = { t: NOW } } = {}) {
+function setup({ measure, rules = RULES, resolveExclusions, exclusionsBroken, saveExclusionsError, usages = [usageAt(94)], history = [], state = initialAlertState(), entries = [{ path: NPM, bytes: 2 * GiB }], trashResult, measureError, clock = { t: NOW } } = {}) {
   const calls = { notify: [], full: [], live: [], tray: [], badge: [], measure: 0, readUsage: 0, saveState: [], saveExclusions: [], append: [], compact: 0, trash: [], scheduled: [], notice: [] };
   const queue = [...usages];
   const scanner = {
     async readUsage() { calls.readUsage++; const u = queue.length > 1 ? queue.shift() : queue[0]; if (u instanceof Error) throw u; return u; },
-    async measure() { calls.measure++; if (measureError) throw measureError; return { entries }; },
+    async measure() { calls.measure++; if (measureError) throw measureError; return measure ? measure() : { entries }; },
   };
   const store = {
     async loadState() { return state; },
@@ -217,4 +217,28 @@ test('예외 추가: 입력한 경로를 저장하고, 분류에는 실제 경�
   assert.deepEqual(calls.saveExclusions.at(-1), [`${HOME}/.npm`]);
   assert.deepEqual(lastFull(calls).vm.exclusions.map((e) => e.path), [`${HOME}/.npm`]);
   assert.equal(lastFull(calls).vm.recommended.length, 0);
+});
+
+test('휴지통 전에 시작해 뒤에 끝난 스캔은 옮긴 경로를 되살리지 않는다', async () => {
+  const clock = { t: NOW };
+  const history = [{ t: NOW - 3600e3, kind: 'du', entries: [{ path: NPM, bytes: GiB }] }];
+  let release;
+  let gated = false;
+  const measure = () => (gated ? new Promise((r) => { release = r; }) : { entries: [{ path: NPM, bytes: GiB }] });
+  const { m, calls } = setup({ clock, history, measure, trashResult: { moved: [{ path: NPM, bytes: GiB }], failed: [] } });
+  await m.start();
+  assert.equal(lastFull(calls).vm.recommended.length, 1);
+  gated = true;
+  const scanning = lastFull(calls).handlers.onRescan(); // 스캔 시작(NOW)
+  clock.t += 1000;
+  await lastFull(calls).handlers.onTrash(); // 스캔 도중 휴지통 이동(NOW+1s)
+  assert.equal(lastFull(calls).vm.recommended.length, 0);
+  release({ entries: [{ path: NPM, bytes: GiB }] }); // 휴지통 전에 잰 결과
+  await scanning;
+  assert.equal(lastFull(calls).vm.recommended.length, 0, '옮긴 경로가 되살아나면 안 된다');
+  // 휴지통 뒤에 시작한 스캔은 새 측정이므로 그대로 쓴다.
+  gated = false;
+  clock.t += 1000;
+  await lastFull(calls).handlers.onRescan();
+  assert.equal(lastFull(calls).vm.recommended.length, 1);
 });

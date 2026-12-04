@@ -22,7 +22,8 @@ export function createMonitor({
 }) {
   const s = {
     usage: null, usageFailed: false, history: [], alertState: null,
-    entries: [], trashed: [], candidates: { recommended: [], review: [] }, selection: new Set(),
+    entries: [], candidates: { recommended: [], review: [] }, selection: new Set(),
+    trashed: [], // [{ path, t }] 휴지통으로 옮긴 경로와 시각
     exclusions: initialExclusions, checkExclusions: initialExclusions, exclusionsBroken: Boolean(exclusionsBroken), lastResult: null, lastCompactAt: null, scanning: false, trashing: false,
     lastDuAttemptAt: null, // 실패한 du도 포함: 실패해도 매 tick 다시 돌지 않게 한다.
     launchPending: true, // 이번 실행에서 처음 성공한 df가 "실행 시 알림"으로 판단된다.
@@ -31,8 +32,9 @@ export function createMonitor({
   let renderedKey = null;
 
   function recompute() {
-    const growth = dropPaths(findGrowth(s.history, now()), s.trashed);
-    const next = classify({ entries: dropPaths(s.entries, s.trashed), growth, rules, exclusions: s.checkExclusions, home, exclusionsBroken: s.exclusionsBroken });
+    const trashed = s.trashed.map((x) => x.path);
+    const growth = dropPaths(findGrowth(s.history, now()), trashed);
+    const next = classify({ entries: dropPaths(s.entries, trashed), growth, rules, exclusions: s.checkExclusions, home, exclusionsBroken: s.exclusionsBroken });
     s.selection = nextSelection(s.selection, s.candidates, next);
     s.candidates = next;
   }
@@ -81,12 +83,14 @@ export function createMonitor({
   async function scan() {
     if (s.scanning) return;
     s.scanning = true;
-    s.lastDuAttemptAt = now();
+    const startedAt = now();
+    s.lastDuAttemptAt = startedAt;
     view.busy?.(true);
     try {
       const { entries } = await scanner.measure(rules);
       s.entries = entries;
-      s.trashed = [];
+      // 스캔 시작 뒤(또는 같은 시각)에 옮긴 경로는 이번 측정에 남아 있을 수 있으므로 계속 뺀다.
+      s.trashed = s.trashed.filter((x) => x.t >= startedAt);
       record(duRecord(entries, now()));
     } catch (e) {
       warn('du')(e);
@@ -161,7 +165,8 @@ export function createMonitor({
       try {
         const result = await trash(trashCandidates(s.candidates, s.selection), { exclusions: s.exclusions, home });
         s.lastResult = result;
-        s.trashed = [...s.trashed, ...result.moved.map((m) => m.path)];
+        const t = now();
+        s.trashed = [...s.trashed, ...result.moved.map((m) => ({ path: m.path, t }))];
         await sampleUsage();
         recompute();
         refresh();
