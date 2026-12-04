@@ -7,6 +7,15 @@ export function normalizePath(p, home) {
   if (s === '~') s = home;
   else if (s.startsWith('~/')) s = `${home}/${s.slice(2)}`;
   s = s.replace(/\/{2,}/g, '/');
+  if (s.startsWith('/')) {
+    const out = [];
+    for (const seg of s.split('/')) {
+      if (seg === '' || seg === '.') continue;
+      if (seg === '..') out.pop();
+      else out.push(seg);
+    }
+    return `/${out.join('/')}`;
+  }
   if (s.length > 1) s = s.replace(/\/+$/, '');
   return s === '' && String(p ?? '') !== '' ? '/' : s;
 }
@@ -49,6 +58,7 @@ export function checkProtection(path, { exclusions = [], home }) {
 
 export function addExclusion(list, path, home) {
   const n = normalizePath(path, home);
+  if (!n.startsWith('/')) return [...list];
   return list.some((e) => same(e, n)) ? [...list] : [...list, n];
 }
 

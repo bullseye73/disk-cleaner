@@ -67,3 +67,19 @@ test('add/removeExclusion', () => {
   const locked = lockedExclusions(home);
   assert.deepEqual(removeExclusion(locked, '~/.disk-cleaner', home), locked);
 });
+
+test('dot segments are resolved lexically', () => {
+  assert.equal(normalizePath('/a/./b/../c/', home), '/a/c');
+  assert.equal(normalizePath('/../..', home), '/');
+  assert.deepEqual(checkProtection('/Users/u/../../etc', opts), { blocked: true, reason: 'outside-home' });
+  assert.deepEqual(checkProtection('/Users/u/foo/../.disk-cleaner', opts), { blocked: true, reason: 'excluded' });
+  assert.deepEqual(
+    checkProtection('/Users/u/foo/../Library/Application Support/Claude/vm_bundles', opts),
+    { blocked: true, reason: 'excluded' });
+  assert.deepEqual(checkProtection('/Users/u/Documents/../Documents', opts), { blocked: true, reason: 'user-content' });
+});
+
+test('addExclusion ignores non-absolute paths', () => {
+  assert.deepEqual(addExclusion(['/Users/u/x'], 'relative/p', home), ['/Users/u/x']);
+  assert.deepEqual(addExclusion(['/Users/u/x'], '', home), ['/Users/u/x']);
+});
