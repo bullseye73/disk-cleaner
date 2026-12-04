@@ -62,7 +62,7 @@ export function candidateRow(c, { onToggle, onReveal, onAddExclusion }) {
     h('span', { class: 'path', text: c.display }),
     c.locked && c.reason ? h('span', { class: 'reason', text: c.reason }) : null,
   ]);
-  const tag = c.tier === 'growth' && c.growthBytes ? h('span', { class: 'tag', text: `+${c.growthText}/2주` }) : null;
+  const tag = c.growthBytes > 0 ? h('span', { class: 'tag', text: `+${c.growthText}/2주` }) : null;
   // 메뉴는 다시 그리지 않고 제자리에서 열고 닫는다(스크롤·포커스 유지).
   const more = h('div', { class: 'more' });
   const closeMenu = () => { more.querySelector('.menu')?.remove(); btn.setAttribute('aria-expanded', 'false'); };
