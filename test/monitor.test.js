@@ -11,7 +11,7 @@ const RULES = { rules: [{ pattern: '~/.npm/_cacache', tier: 'safe', label: 'npm 
 const NOW = 1_800_000_000_000;
 const usageAt = (percent) => ({ totalBytes: 100 * GiB, usedBytes: percent * GiB, availBytes: (100 - percent) * GiB, percent });
 
-function setup({ exclusionsBroken, saveExclusionsError, usages = [usageAt(94)], history = [], state = initialAlertState(), entries = [{ path: NPM, bytes: 2 * GiB }], trashResult, measureError, clock = { t: NOW } } = {}) {
+function setup({ rules = RULES, resolveExclusions, exclusionsBroken, saveExclusionsError, usages = [usageAt(94)], history = [], state = initialAlertState(), entries = [{ path: NPM, bytes: 2 * GiB }], trashResult, measureError, clock = { t: NOW } } = {}) {
   const calls = { notify: [], full: [], live: [], tray: [], badge: [], measure: 0, readUsage: 0, saveState: [], saveExclusions: [], append: [], compact: 0, trash: [], scheduled: [], notice: [] };
   const queue = [...usages];
   const scanner = {
@@ -27,7 +27,7 @@ function setup({ exclusionsBroken, saveExclusionsError, usages = [usageAt(94)], 
     async saveExclusions(l) { calls.saveExclusions.push(l); if (saveExclusionsError) throw saveExclusionsError; },
   };
   const m = createMonitor({
-    home: HOME, rules: RULES, exclusions: [], exclusionsBroken, store, scanner,
+    home: HOME, rules, exclusions: [], exclusionsBroken, resolveExclusions, store, scanner,
     notify: (b) => calls.notify.push(b),
     setTray: (vm) => calls.tray.push(vm.trayTitle),
     setBadge: (t) => calls.badge.push(t),
@@ -204,4 +204,17 @@ test('예외 파일이 정상이면 안내는 null', async () => {
   const { m, calls } = setup();
   await m.start();
   assert.equal(calls.notice.at(-1), null);
+});
+
+test('예외 추가: 입력한 경로를 저장하고, 분류에는 실제 경로(resolveExclusions)도 쓴다', async () => {
+  const real = `${HOME}/work/npm`;
+  const entries = [{ path: `${real}/_cacache`, bytes: GiB }];
+  const { m, calls } = setup({ entries, rules: { rules: [{ pattern: '~/work/npm/_cacache', tier: 'safe', label: 'x' }] },
+    resolveExclusions: async (list) => [...list, ...list.filter((p) => p === `${HOME}/.npm`).map(() => real)] });
+  await m.start();
+  assert.equal(lastFull(calls).vm.recommended.length, 1);
+  await lastFull(calls).handlers.onAddExclusion('~/.npm');
+  assert.deepEqual(calls.saveExclusions.at(-1), [`${HOME}/.npm`]);
+  assert.deepEqual(lastFull(calls).vm.exclusions.map((e) => e.path), [`${HOME}/.npm`]);
+  assert.equal(lastFull(calls).vm.recommended.length, 0);
 });

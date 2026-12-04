@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createFakeFs, createFakeShell } from './fakes.js';
-import { trashSelected } from '../src/platform/cleaner.js';
+import { trashSelected, expandExclusions } from '../src/platform/cleaner.js';
 
 const HOME = '/Users/me';
 const VM = `${HOME}/Library/Application Support/Claude/vm_bundles`;
@@ -74,4 +74,26 @@ test('cleaner.js 소스에 fs.rm / rmdir 이 없다', () => {
   const src = readFileSync(new URL('../src/platform/cleaner.js', import.meta.url), 'utf8');
   assert.ok(!src.includes('fs.rm'));
   assert.ok(!src.includes('rmdir'));
+});
+
+test('심볼릭 링크 예외(~/proj → ~/work/proj)의 실제 경로 안쪽도 막는다', async () => {
+  const links = { [`${HOME}/proj`]: `${HOME}/work/proj` };
+  const r = await run([cand(`${HOME}/work/proj/target`)], { links, exclusions: [`${HOME}/proj`] });
+  assert.deepEqual(r.shell.trashed, []);
+  assert.deepEqual(r.failed, [{ path: `${HOME}/work/proj/target`, reason: '예외 폴더' }]);
+});
+
+test('예외의 realpath가 실패해도 원래 예외는 그대로 적용한다', async () => {
+  const shell = createFakeShell();
+  const fs = createFakeFs();
+  fs.realpath = async (p) => { if (p === `${HOME}/proj`) throw new Error('ENOENT'); return p; };
+  const r = await trashSelected([cand(`${HOME}/proj/target`), cand(`${HOME}/other`)], { shell, fs, exclusions: [`${HOME}/proj`], home: HOME });
+  assert.deepEqual(shell.trashed, [`${HOME}/other`]);
+  assert.deepEqual(r.failed, [{ path: `${HOME}/proj/target`, reason: '예외 폴더' }]);
+});
+
+test('expandExclusions: 원래 경로와 실제 경로를 합친다(중복 없음)', async () => {
+  const fs = createFakeFs({ __links: { [`${HOME}/proj`]: `${HOME}/work/proj` } });
+  assert.deepEqual(await expandExclusions([`${HOME}/proj`, '~/a'], { fs, home: HOME }),
+    [`${HOME}/proj`, `${HOME}/a`, `${HOME}/work/proj`]);
 });

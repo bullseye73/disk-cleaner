@@ -4,7 +4,7 @@ import { render, updateLive } from '../ui/render.js';
 import { drawAppIcon, drawTrayIcon } from '../ui/icon.js';
 import { createStore } from '../platform/store.js';
 import { createScanner } from '../platform/scanner.js';
-import { trashSelected } from '../platform/cleaner.js';
+import { trashSelected, expandExclusions } from '../platform/cleaner.js';
 import { permissionPlan, trayOptions, dedupe } from './logic.js';
 import { createMonitor } from './monitor.js';
 
@@ -163,6 +163,7 @@ export async function boot(root, { defaultRules }) {
 
   monitor = createMonitor({
     home, rules, exclusions: ex.paths, exclusionsBroken: ex.broken, store, scanner,
+    resolveExclusions: (list) => expandExclusions(list, { fs: desktop.fs, home }),
     notify: (body) => { if (features.notifications) attempt('notification.show', () => desktop.notification.show({ body })); },
     setTray: (vm) => { if (features.menuBar) attempt('tray.set', () => setTray(vm)); },
     setBadge: (text) => attempt('dock.setBadge', () => setBadge(text)),

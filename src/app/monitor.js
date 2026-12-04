@@ -16,13 +16,14 @@ const warn = (what) => (e) => console.warn(`[disk-cleaner] ${what}: ${e?.message
 
 export function createMonitor({
   home, rules, exclusions: initialExclusions, exclusionsBroken = false, store, scanner,
+  resolveExclusions = async (list) => list, // 예외 + realpath 결과. 저장은 입력한 경로로 한다.
   notify, setTray, setBadge, view, trash, reveal,
   now = () => Date.now(), schedule = (fn, ms) => setTimeout(fn, ms),
 }) {
   const s = {
     usage: null, usageFailed: false, history: [], alertState: null,
     entries: [], trashed: [], candidates: { recommended: [], review: [] }, selection: new Set(),
-    exclusions: initialExclusions, exclusionsBroken: Boolean(exclusionsBroken), lastResult: null, lastCompactAt: null, scanning: false, trashing: false,
+    exclusions: initialExclusions, checkExclusions: initialExclusions, exclusionsBroken: Boolean(exclusionsBroken), lastResult: null, lastCompactAt: null, scanning: false, trashing: false,
     lastDuAttemptAt: null, // 실패한 du도 포함: 실패해도 매 tick 다시 돌지 않게 한다.
     launchPending: true, // 이번 실행에서 처음 성공한 df가 "실행 시 알림"으로 판단된다.
   };
@@ -31,7 +32,7 @@ export function createMonitor({
 
   function recompute() {
     const growth = dropPaths(findGrowth(s.history, now()), s.trashed);
-    const next = classify({ entries: dropPaths(s.entries, s.trashed), growth, rules, exclusions: s.exclusions, home, exclusionsBroken: s.exclusionsBroken });
+    const next = classify({ entries: dropPaths(s.entries, s.trashed), growth, rules, exclusions: s.checkExclusions, home, exclusionsBroken: s.exclusionsBroken });
     s.selection = nextSelection(s.selection, s.candidates, next);
     s.candidates = next;
   }
@@ -121,8 +122,18 @@ export function createMonitor({
     }
   }
 
+  // 분류에 쓸 예외: 입력한 경로와 그 실제 경로. 실패하면 입력한 경로만 쓴다.
+  async function resolveCheckExclusions() {
+    const list = s.exclusions;
+    let resolved = list;
+    try { resolved = await resolveExclusions(list); } catch (e) { warn('예외 경로 해석')(e); }
+    if (s.exclusions === list) s.checkExclusions = resolved;
+  }
+
   async function updateExclusions(list) {
     s.exclusions = list;
+    s.checkExclusions = list;
+    await resolveCheckExclusions();
     try {
       await store.saveExclusions(list); // 깨진 파일은 store가 백업한 뒤 새로 쓴다.
       s.exclusionsBroken = false;
@@ -166,6 +177,7 @@ export function createMonitor({
     s.alertState = await store.loadState();
     s.history = await store.loadHistory();
     s.entries = latestDuEntries(s.history);
+    await resolveCheckExclusions();
     maybeCompact();
     await sampleUsage();
     recompute();
