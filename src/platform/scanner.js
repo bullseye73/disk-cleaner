@@ -1,6 +1,6 @@
 // df·du 실행. 데스크톱 API(childProcess, fs)는 주입받는다. 셸 없이 인자 배열로만 실행한다.
 import { parseDf, parseDu } from '../core/parse.js';
-import { normalizePath } from '../core/paths.js';
+import { normalizePath, pathKey } from '../core/paths.js';
 
 const DU_BATCH = 20;
 const DU_CONCURRENCY = 2;
@@ -99,7 +99,7 @@ export function createScanner({ childProcess, fs, home, duTimeoutMs = DU_TIMEOUT
   async function measure(rules) {
     const targets = new Map(); // lower path -> { path, siblings? }
     const add = (path, siblings) => {
-      const key = path.toLowerCase();
+      const key = pathKey(path);
       if (!targets.has(key)) targets.set(key, siblings ? { path, siblings } : { path });
     };
 
@@ -126,10 +126,10 @@ export function createScanner({ childProcess, fs, home, duTimeoutMs = DU_TIMEOUT
       return parseDu(stdout);
     });
 
-    const byPath = new Map(list.map((t) => [t.path.toLowerCase(), t]));
+    const byPath = new Map(list.map((t) => [pathKey(t.path), t]));
     const entries = [];
     for (const { path, bytes } of results.flat()) {
-      const t = byPath.get(path.toLowerCase());
+      const t = byPath.get(pathKey(path));
       if (!t) continue;
       entries.push(t.siblings ? { path: t.path, bytes, siblings: t.siblings } : { path: t.path, bytes });
     }

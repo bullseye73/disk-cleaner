@@ -1,22 +1,22 @@
 // 순수 함수: 규칙 매칭과 후보 분류. fs 접근 없음.
-import { normalizePath, checkProtection } from './paths.js';
+import { normalizePath, checkProtection, pathKey } from './paths.js';
 
 const escapeRe = (s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
-const globToRe = (g) => escapeRe(g).replace(/\*/g, '[^/]*');
+const globToRe = (g) => escapeRe(g.normalize('NFC')).replace(/\*/g, '[^/]*');
 
 export function matchPattern(pattern, path, home) {
-  const p = normalizePath(path, home);
+  const p = normalizePath(path, home).normalize('NFC');
   if (pattern.startsWith('**/')) {
     const name = pattern.slice(3);
     const last = p.slice(p.lastIndexOf('/') + 1);
     return p.lastIndexOf('/') > 0 && new RegExp(`^${globToRe(name)}$`, 'i').test(last);
   }
-  const pat = normalizePath(pattern, home);
+  const pat = normalizePath(pattern, home).normalize('NFC');
   return new RegExp(`^${globToRe(pat)}$`, 'i').test(p);
 }
 
 const excluded = (rule, path, home) => {
-  const last = normalizePath(path, home).split('/').pop();
+  const last = normalizePath(path, home).normalize('NFC').split('/').pop();
   return (rule.exclude ?? []).some((g) => new RegExp(`^${globToRe(g)}$`, 'i').test(last));
 };
 
@@ -30,8 +30,8 @@ export function findRule(rules, path, siblings, home) {
 const byBytes = (a, b) => b.bytes - a.bytes;
 
 export function classify({ entries = [], growth = [], rules, exclusions = [], home }) {
-  const items = new Map(); // 소문자 경로 → { path, bytes, siblings, growthBytes }
-  const key = (p) => normalizePath(p, home).toLowerCase();
+  const items = new Map(); // pathKey(NFC·소문자) → { path, bytes, siblings, growthBytes }
+  const key = (p) => pathKey(normalizePath(p, home));
   for (const e of entries) items.set(key(e.path), { path: normalizePath(e.path, home), bytes: e.bytes, siblings: e.siblings });
   for (const g of growth) {
     const k = key(g.path);

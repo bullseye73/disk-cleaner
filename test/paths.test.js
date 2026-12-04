@@ -83,3 +83,17 @@ test('addExclusion ignores non-absolute paths', () => {
   assert.deepEqual(addExclusion(['/Users/u/x'], 'relative/p', home), ['/Users/u/x']);
   assert.deepEqual(addExclusion(['/Users/u/x'], '', home), ['/Users/u/x']);
 });
+
+test('한글 NFC/NFD 차이를 같은 경로로 본다 (양방향)', () => {
+  const nfc = '/Users/u/workspace/프로젝트'.normalize('NFC');
+  const nfd = '/Users/u/workspace/프로젝트'.normalize('NFD');
+  assert.notEqual(nfc, nfd);
+  assert.equal(isUnder(`${nfd}/target`, nfc), true);
+  assert.equal(isUnder(`${nfc}/target`, nfd), true);
+  assert.deepEqual(checkProtection(`${nfd}/target`, { exclusions: [nfc], home }), { blocked: true, reason: 'excluded' });
+  assert.deepEqual(checkProtection(`${nfc}/target`, { exclusions: [nfd], home }), { blocked: true, reason: 'excluded' });
+  assert.deepEqual(checkProtection('/Users/u/workspace'.normalize('NFD'), { exclusions: [`${nfc}/a`], home }),
+    { blocked: true, reason: 'contains-excluded' });
+  assert.deepEqual(addExclusion([nfc], nfd, home), [nfc]);
+  assert.deepEqual(removeExclusion([nfc], nfd, home), []);
+});

@@ -73,3 +73,25 @@ test('규칙+growth 병합, 0바이트 제외, 내림차순, 홈 밖 제외', ()
   assert.equal(r.recommended[1].growthBytes, 7);
   assert.equal(r.review.length, 0);
 });
+
+test('classify: NFC로 제외한 한글 폴더 안의 NFD 후보는 나타나지 않는다 (양방향)', () => {
+  const base = '/Users/u/workspace/프로젝트';
+  for (const [entryForm, exclForm] of [['NFD', 'NFC'], ['NFC', 'NFD']]) {
+    const p = `${base.normalize(entryForm)}/target`;
+    const r = run({ entries: [{ path: p, bytes: 100, siblings: ['Cargo.toml', 'target'] }], exclusions: [base.normalize(exclForm)] });
+    assert.equal(all(r).length, 0, `${entryForm} 후보 / ${exclForm} 예외`);
+  }
+  // 예외가 없으면 추천에 나타난다(대조군).
+  const r = run({ entries: [{ path: `${base.normalize('NFD')}/target`, bytes: 100, siblings: ['Cargo.toml'] }] });
+  assert.equal(r.recommended.length, 1);
+});
+
+test('classify: 같은 경로의 NFC·NFD 항목은 하나로 합친다', () => {
+  const p = '/Users/u/workspace/프로젝트/target';
+  const r = run({
+    entries: [{ path: p.normalize('NFD'), bytes: 100, siblings: ['Cargo.toml'] }],
+    growth: [{ path: p.normalize('NFC'), bytes: 100, growthBytes: 50 }],
+  });
+  assert.equal(all(r).length, 1);
+  assert.equal(all(r)[0].growthBytes, 50);
+});

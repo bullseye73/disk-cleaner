@@ -1,5 +1,5 @@
 import { formatBytes } from '../core/format.js';
-import { lockedExclusions, normalizePath } from '../core/paths.js';
+import { lockedExclusions, normalizePath, pathKey } from '../core/paths.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const MAX_POINTS = 288;
@@ -63,7 +63,7 @@ export function buildViewModel({ usage, history = [], candidates, selection, exc
   if (grown) trayMenu.push({ label: `${displayPath(grown.path, home)} +${formatBytes(grown.growthBytes)}`, action: 'none' });
   trayMenu.push({ label: '앱 열기', action: 'open' });
 
-  const locked = new Set(lockedExclusions(home).map((p) => normalizePath(p, home).toLowerCase()));
+  const locked = new Set(lockedExclusions(home).map((p) => pathKey(normalizePath(p, home))));
   return {
     header,
     chart: { points: chartPoints(history, now) },
@@ -74,6 +74,6 @@ export function buildViewModel({ usage, history = [], candidates, selection, exc
     trayTitle: usage ? `${percent}%` : '—',
     trayMenu,
     resultText: resultText(lastResult, home),
-    exclusions: exclusions.map((p) => ({ path: p, display: displayPath(p, home), locked: locked.has(normalizePath(p, home).toLowerCase()) })),
+    exclusions: exclusions.map((p) => ({ path: p, display: displayPath(p, home), locked: locked.has(pathKey(normalizePath(p, home))) })),
   };
 }

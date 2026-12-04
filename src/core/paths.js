@@ -1,6 +1,9 @@
 // 순수 문자열 경로 처리. fs 접근 없음 (realpath 해석은 호출 측 책임).
 
-const lower = (p) => p.toLowerCase();
+// 비교용 키: 한글 NFC/NFD(du·realpath는 NFD, 입력은 NFC일 수 있음)와 대소문자를 무시한다.
+// 표시·휴지통 이동에는 원래 경로를 그대로 쓴다.
+export const pathKey = (p) => String(p ?? '').normalize('NFC').toLowerCase();
+const lower = pathKey;
 
 export function normalizePath(p, home) {
   let s = String(p ?? '');

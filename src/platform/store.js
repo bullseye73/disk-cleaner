@@ -1,4 +1,4 @@
-import { normalizePath, lockedExclusions } from '../core/paths.js';
+import { normalizePath, lockedExclusions, pathKey } from '../core/paths.js';
 import { pruneHistory } from '../core/growth.js';
 import { initialAlertState } from '../core/alerts.js';
 
@@ -6,7 +6,7 @@ const isMissing = (e) => e?.code === 'ENOENT' || /^ENOENT/.test(String(e?.messag
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isRules = (v) => isObject(v) && Array.isArray(v.rules);
 const isRecord = (r) => isObject(r) && Number.isFinite(r.t) && (r.kind === 'df' || r.kind === 'du');
-const key = (p) => p.toLowerCase();
+const key = pathKey;
 
 export function createStore({ fs, home, defaultRules }) {
   const dir = `${normalizePath(home, home)}/.disk-cleaner`;
