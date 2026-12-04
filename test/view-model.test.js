@@ -75,3 +75,10 @@ test('chartRange: 75%대 기록은 낮은 범위로, 높은 기록은 상한 95�
   assert.deepEqual(chartRange([{ t: 1, percent: 2 }]), { lo: 0, hi: 100 });
   assert.deepEqual(chartRange([]), { lo: 70, hi: 100 });
 });
+
+test('선택 합계: 다른 선택 항목 안에 있는 경로는 두 번 세지 않는다', () => {
+  const rec = [cand('/Users/me/Library/Caches/pip', 1 * GiB), cand('/Users/me/x', 0.5 * GiB)];
+  const rev = [cand('/Users/me/Library/Caches', 3 * GiB, { tier: 'review' }), cand('/Users/me/Library/Caches2', 0.5 * GiB, { tier: 'review' })];
+  const vm = buildViewModel(base({ candidates: { recommended: rec, review: rev }, selection: new Set([...rec, ...rev].map((c) => c.path)) }));
+  assert.equal(vm.buttonLabel, '4개 · 4.0GB 휴지통으로');
+});

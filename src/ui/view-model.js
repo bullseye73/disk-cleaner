@@ -1,5 +1,5 @@
 import { formatBytes } from '../core/format.js';
-import { lockedExclusions, normalizePath, pathKey } from '../core/paths.js';
+import { lockedExclusions, normalizePath, pathKey, isUnder } from '../core/paths.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const MAX_POINTS = 288;
@@ -54,7 +54,10 @@ export function buildViewModel({ usage, history = [], candidates, selection, exc
   };
   const all = [...candidates.recommended, ...candidates.review];
   const picked = all.filter((c) => selection.has(c.path) && !c.locked);
-  const sum = picked.reduce((s, c) => s + c.bytes, 0);
+  // 합계는 다른 선택 항목 안에 있는 경로를 빼고 센다(상위 폴더 크기에 이미 포함).
+  const sum = picked
+    .filter((c) => !picked.some((o) => o !== c && pathKey(o.path) !== pathKey(c.path) && isUnder(c.path, o.path)))
+    .reduce((s, c) => s + c.bytes, 0);
   const safeSum = candidates.recommended.reduce((s, c) => s + c.bytes, 0);
   const grown = candidates.review.filter((c) => c.growthBytes > 0).sort((a, b) => b.growthBytes - a.growthBytes)[0];
 
