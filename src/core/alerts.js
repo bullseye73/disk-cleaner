@@ -19,7 +19,9 @@ export function evaluateAlerts(state, { percent, availBytes, spike }, { isLaunch
   if (spiking && !state.spikeActive) {
     messages.push(`최근 1시간 동안 디스크 사용량이 ${formatBytes(spike.deltaBytes)} 늘었습니다.`);
   }
-  return { state: { notifiedLevel: level, spikeActive: spiking }, messages };
+  // 90 아래로 내려갈 때만 초기화한다. 95→94 처럼 90대 안에서 내려가면 높은 단계를 유지한다.
+  const notifiedLevel = level === 0 ? 0 : Math.max(level, state.notifiedLevel ?? 0);
+  return { state: { notifiedLevel, spikeActive: spiking }, messages };
 }
 
 export const nextIntervalMs = (percent) => (percent >= 90 ? 10000 : percent >= 85 ? 60000 : 600000);

@@ -68,3 +68,18 @@ test('isDuScanDue', () => {
   assert.equal(isDuScanDue(now - 6 * 3600e3, now), true);
   assert.equal(isDuScanDue(now - 6 * 3600e3 + 1, now), false);
 });
+
+test('95 근처에서 오르내려도 95 알림은 한 번 (90 아래로 내려가야 초기화)', () => {
+  let st = initialAlertState();
+  const msgs = [];
+  for (const [i, p] of [95, 94, 95, 94, 95].entries()) {
+    const r = evaluateAlerts(st, inp(p), i === 0 ? launch : run);
+    msgs.push(...r.messages);
+    st = r.state;
+  }
+  assert.equal(msgs.length, 1);
+  assert.equal(st.notifiedLevel, 95);
+  const low = evaluateAlerts(st, inp(89), run);
+  assert.equal(low.state.notifiedLevel, 0);
+  assert.equal(evaluateAlerts(low.state, inp(95), run).messages.length, 1);
+});
