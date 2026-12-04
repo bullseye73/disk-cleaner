@@ -10,7 +10,7 @@ import {
 } from './logic.js';
 
 export const EXCLUSIONS_BROKEN_TEXT =
-  '예외 폴더 목록 파일을 읽지 못했습니다 — 추천 항목을 자동 선택하지 않습니다. 예외를 바꾸면 기존 파일을 exclusions.json.broken 으로 백업한 뒤 새로 시작합니다.';
+  '예외 폴더 목록 파일(exclusions.json)이 손상되어 휴지통 이동을 멈췄습니다 — 예외 폴더를 다시 추가하거나 저장하면 기존 파일을 백업한 뒤 다시 사용할 수 있습니다.';
 
 const warn = (what) => (e) => console.warn(`[disk-cleaner] ${what}: ${e?.message ?? e}`);
 
@@ -139,7 +139,7 @@ export function createMonitor({
     s.checkExclusions = list;
     await resolveCheckExclusions();
     try {
-      await store.saveExclusions(list); // 깨진 파일은 store가 백업한 뒤 새로 쓴다.
+      await store.saveExclusions(list, { backupBroken: s.exclusionsBroken }); // 깨진 파일은 store가 백업한 뒤 새로 쓴다.
       s.exclusionsBroken = false;
     } catch (e) {
       warn('예외 저장')(e);
@@ -161,6 +161,8 @@ export function createMonitor({
     onRescan: () => scan(),
     async onTrash() {
       if (s.trashing) return;
+      // 예외 목록을 읽지 못했으면 무엇이 보호 대상인지 모르므로 아무것도 옮기지 않는다(fail closed).
+      if (s.exclusionsBroken) { refresh(); return; }
       s.trashing = true;
       try {
         const result = await trash(trashCandidates(s.candidates, s.selection), { exclusions: s.exclusions, home });

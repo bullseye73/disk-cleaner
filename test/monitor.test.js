@@ -24,7 +24,7 @@ function setup({ measure, rules = RULES, resolveExclusions, exclusionsBroken, sa
     async appendRecord(r) { calls.append.push(r); },
     async compactHistory() { calls.compact++; },
     async saveState(s) { calls.saveState.push(s); },
-    async saveExclusions(l) { calls.saveExclusions.push(l); if (saveExclusionsError) throw saveExclusionsError; },
+    async saveExclusions(l, o) { calls.saveExclusions.push(l); calls.saveOpts = [...(calls.saveOpts ?? []), o]; if (saveExclusionsError) throw saveExclusionsError; },
   };
   const m = createMonitor({
     home: HOME, rules, exclusions: [], exclusionsBroken, resolveExclusions, store, scanner,
@@ -183,7 +183,7 @@ test('창 열기: 마지막 du가 1시간보다 오래됐을 때만 스캔한다
 test('예외 파일이 깨졌으면 안내를 보이고 추천도 선택하지 않다가, 저장(백업)에 성공하면 해제한다', async () => {
   const { m, calls } = setup({ exclusionsBroken: true });
   await m.start();
-  assert.match(calls.notice.at(-1), /예외 폴더 목록 파일을 읽지 못했습니다/);
+  assert.match(calls.notice.at(-1), /exclusions\.json.*손상/);
   assert.equal(lastFull(calls).vm.recommended[0].selected, false);
   await lastFull(calls).handlers.onAddExclusion('~/x');
   assert.equal(calls.notice.at(-1), null);
@@ -195,7 +195,7 @@ test('예외 파일이 깨진 상태에서 저장이 실패하면 안내와 fail
     const { m, calls } = setup({ exclusionsBroken: true, saveExclusionsError: new Error('EACCES') });
     await m.start();
     await lastFull(calls).handlers.onAddExclusion('~/x');
-    assert.match(calls.notice.at(-1), /예외 폴더 목록 파일을 읽지 못했습니다/);
+    assert.match(calls.notice.at(-1), /exclusions\.json.*손상/);
     assert.equal(lastFull(calls).vm.recommended[0].selected, false);
   } finally { console.warn = orig; }
 });
@@ -241,4 +241,20 @@ test('휴지통 전에 시작해 뒤에 끝난 스캔은 옮긴 경로를 되살
   clock.t += 1000;
   await lastFull(calls).handlers.onRescan();
   assert.equal(lastFull(calls).vm.recommended.length, 1);
+});
+
+test('예외 파일이 깨졌으면 휴지통 이동을 막고(아무것도 옮기지 않음) 안내한다, 저장 성공 뒤에는 다시 허용', async () => {
+  const { m, calls } = setup({ exclusionsBroken: true, trashResult: { moved: [{ path: NPM, bytes: 2 * GiB }], failed: [] } });
+  await m.start();
+  lastFull(calls).handlers.onToggle(NPM); // 사용자가 직접 선택해도
+  await lastFull(calls).handlers.onTrash();
+  assert.equal(calls.trash.length, 0);
+  assert.match(calls.notice.at(-1), /exclusions\.json.*손상.*휴지통 이동을 멈췄습니다/);
+  assert.equal(lastFull(calls).vm.buttonDisabled, true);
+  await lastFull(calls).handlers.onAddExclusion('~/x');
+  assert.deepEqual(calls.saveOpts.at(-1), { backupBroken: true });
+  await lastFull(calls).handlers.onTrash();
+  assert.equal(calls.trash.length, 1);
+  await lastFull(calls).handlers.onAddExclusion('~/y');
+  assert.deepEqual(calls.saveOpts.at(-1), { backupBroken: false });
 });

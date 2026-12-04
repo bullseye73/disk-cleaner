@@ -45,7 +45,7 @@ function resultText(result, home) {
   return lines.join('\n');
 }
 
-export function buildViewModel({ usage, history = [], candidates, selection, exclusions = [], lastResult = null, home, now = Date.now() }) {
+export function buildViewModel({ exclusionsBroken = false, usage, history = [], candidates, selection, exclusions = [], lastResult = null, home, now = Date.now() }) {
   const percent = usage ? usage.percent : null;
   const header = {
     percentText: usage ? `${percent}%` : '—',
@@ -73,7 +73,7 @@ export function buildViewModel({ usage, history = [], candidates, selection, exc
     recommended: candidates.recommended.map((c) => ({ ...c, display: displayPath(c.path, home), selected: selection.has(c.path), sizeText: formatBytes(c.bytes), growthText: c.growthBytes ? formatBytes(c.growthBytes) : '' })),
     review: candidates.review.map((c) => ({ ...c, display: displayPath(c.path, home), selected: selection.has(c.path), sizeText: formatBytes(c.bytes), growthText: c.growthBytes ? formatBytes(c.growthBytes) : '' })),
     buttonLabel: picked.length ? `${picked.length}개 · ${formatBytes(sum)} 휴지통으로` : '선택한 항목 없음',
-    buttonDisabled: picked.length === 0,
+    buttonDisabled: picked.length === 0 || exclusionsBroken, // 예외 목록이 깨졌으면 휴지통 이동을 막는다.
     trayTitle: usage ? `${percent}%` : '—',
     trayMenu,
     resultText: resultText(lastResult, home),
