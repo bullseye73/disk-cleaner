@@ -1,0 +1,67 @@
+import { test } from 'node:test'; import assert from 'node:assert/strict';
+import { buildViewModel } from '../src/ui/view-model.js';
+import { GiB } from '../src/core/format.js';
+
+const home = '/Users/me';
+const cand = (path, bytes, o = {}) => ({ path, bytes, tier: 'safe', label: path, checked: true, locked: false, reason: '', ...o });
+const base = (o = {}) => ({
+  usage: { totalBytes: 100 * GiB, usedBytes: 94 * GiB, availBytes: 13 * GiB, percent: 94 },
+  history: [], candidates: { recommended: [], review: [] }, selection: new Set(), exclusions: [], lastResult: null, home, ...o,
+});
+
+test('선택 3개, 합계 4.1GiB → 버튼 문구', () => {
+  const rec = [cand('/Users/me/a', 2.2 * GiB), cand('/Users/me/b', 1 * GiB), cand('/Users/me/c', 0.9 * GiB)];
+  const vm = buildViewModel(base({ candidates: { recommended: rec, review: [] }, selection: new Set(rec.map((c) => c.path)) }));
+  assert.equal(vm.buttonLabel, '3개 · 4.1GB 휴지통으로');
+  assert.equal(vm.buttonDisabled, false);
+});
+test('선택 0개 → 비활성', () => {
+  const vm = buildViewModel(base());
+  assert.equal(vm.buttonLabel, '선택한 항목 없음'); assert.equal(vm.buttonDisabled, true);
+});
+test('잠긴 후보는 합계에서 제외', () => {
+  const l = cand('/Users/me/l', GiB, { locked: true });
+  const vm = buildViewModel(base({ candidates: { recommended: [], review: [l] }, selection: new Set([l.path]) }));
+  assert.equal(vm.buttonLabel, '선택한 항목 없음');
+});
+test('percent 95 → danger, 90 → warn, 50 → ok, null → — / ok', () => {
+  const lv = (p) => buildViewModel(base({ usage: { totalBytes: 1, usedBytes: 1, availBytes: 0, percent: p } })).header.level;
+  assert.equal(lv(95), 'danger'); assert.equal(lv(90), 'warn'); assert.equal(lv(89), 'ok');
+  const vm = buildViewModel(base({ usage: null }));
+  assert.equal(vm.header.percentText, '—'); assert.equal(vm.header.level, 'ok');
+});
+test('헤더와 트레이 제목', () => {
+  const vm = buildViewModel(base());
+  assert.equal(vm.header.percentText, '94%'); assert.equal(vm.header.freeText, '여유 13.0GB'); assert.equal(vm.trayTitle, '94%');
+});
+test('기록 500개 → points ≤ 288, 24시간 밖 df/du 제외', () => {
+  const now = 1_000_000_000_000;
+  const history = [{ t: now - 90_000_000, kind: 'df', usedBytes: 1, percent: 10 }, { t: now - 1000, kind: 'du', entries: [] }];
+  for (let i = 0; i < 500; i++) history.push({ t: now - (500 - i) * 60_000, kind: 'df', usedBytes: 1, percent: 50 });
+  const vm = buildViewModel(base({ history, now }));
+  assert.ok(vm.chart.points.length <= 288 && vm.chart.points.length > 100);
+  assert.ok(vm.chart.points.every((p) => p.t >= now - 86_400_000));
+  assert.deepEqual(Object.keys(vm.chart.points[0]), ['t', 'percent']);
+});
+test('트레이 메뉴', () => {
+  const rec = [cand('/Users/me/a', 2 * GiB)];
+  const rev = [cand('/Users/me/.hermes', 8 * GiB, { tier: 'growth', growthBytes: 3.9 * GiB }), cand('/Users/me/x', GiB, { tier: 'growth', growthBytes: 1.2 * GiB })];
+  const vm = buildViewModel(base({ candidates: { recommended: rec, review: rev } }));
+  const labels = vm.trayMenu.map((m) => m.label);
+  assert.equal(labels[0], '94% · 여유 13.0GB');
+  assert.equal(labels[1], '정리 가능 2.0GB');
+  assert.equal(labels[2], '~/.hermes +3.9GB');
+  assert.deepEqual(vm.trayMenu.at(-1), { label: '앱 열기', action: 'open' });
+  const none = buildViewModel(base());
+  assert.equal(none.trayMenu.length, 3);
+});
+test('결과 문구', () => {
+  assert.equal(buildViewModel(base()).resultText, null);
+  const vm = buildViewModel(base({ lastResult: { moved: [{ path: '/Users/me/a', bytes: 2 * GiB }], failed: [{ path: '/Users/me/b', reason: '예외 폴더' }] } }));
+  assert.match(vm.resultText, /1개 · 2\.0GB/); assert.match(vm.resultText, /~\/b/); assert.match(vm.resultText, /예외 폴더/);
+  assert.match(vm.resultText, /휴지통을 비워야 공간이 생깁니다\./);
+});
+test('예외 목록: 홈은 ~, 잠금 표시', () => {
+  const vm = buildViewModel(base({ exclusions: ['/Users/me/.disk-cleaner', '/Users/me/keep'] }));
+  assert.deepEqual(vm.exclusions.map((e) => [e.display, e.locked]), [['~/.disk-cleaner', true], ['~/keep', false]]);
+});

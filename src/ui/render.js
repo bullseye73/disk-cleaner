@@ -1,0 +1,51 @@
+import { h, buildChart, candidateRow, exclusionItem } from './components.js';
+
+// 화면 상태(펼침)는 DOM이 아니라 이 모듈 안에 둬서 다시 그려도 유지한다.
+const ui = { menu: null, exOpen: false, draft: '' };
+
+export function render(root, vm, handlers) {
+  const redraw = () => render(root, vm, handlers);
+  const setMenu = (p) => { ui.menu = p; redraw(); };
+  const rowCtx = (c) => ({ ...handlers, menuOpen: ui.menu === c.path, setMenu });
+
+  const section = (title, rows, hint) => rows.length === 0 ? null : h('section', { class: 'group' }, [
+    h('h2', { text: title }),
+    hint ? h('p', { class: 'hint', text: hint }) : null,
+    h('ul', { class: 'rows' }, rows.map((c) => candidateRow(c, rowCtx(c)))),
+  ]);
+
+  const header = h('header', { class: `head level-${vm.header.level}` }, [
+    h('div', { class: 'big', text: vm.header.percentText }),
+    h('div', { class: 'meta' }, [h('span', { class: 'title', text: '디스크 사용률' }), h('span', { class: 'free', text: vm.header.freeText })]),
+    h('button', { class: 'ghost', text: '다시 스캔', onClick: () => handlers.onRescan() }),
+    h('div', { class: 'meter', role: 'presentation' }, [h('i', { style: `width:${parseInt(vm.header.percentText, 10) || 0}%` })]),
+  ]);
+
+  const input = h('input', { type: 'text', class: 'path-input', placeholder: '~/폴더 경로', value: ui.draft, 'aria-label': '예외로 추가할 경로',
+    onInput: (e) => { ui.draft = e.target.value; },
+    onKeydown: (e) => { if (e.key === 'Enter') add(); } });
+  const add = () => { const v = ui.draft.trim(); if (!v) return; ui.draft = ''; handlers.onAddExclusion(v); };
+  const exclusions = h('details', { class: 'ex-panel', open: ui.exOpen, onToggle: (e) => { ui.exOpen = e.target.open; } }, [
+    h('summary', { text: `예외 폴더 관리 (${vm.exclusions.length})` }),
+    h('div', { class: 'ex-add' }, [input, h('button', { class: 'ghost', text: '추가', onClick: add })]),
+    h('ul', { class: 'ex-list' }, vm.exclusions.map((e) => exclusionItem(e, handlers.onRemoveExclusion))),
+  ]);
+
+  const empty = vm.recommended.length + vm.review.length === 0
+    ? h('p', { class: 'empty-note', text: '정리할 항목이 없습니다. 다시 스캔으로 새로 확인할 수 있어요.' }) : null;
+
+  root.replaceChildren(
+    header,
+    h('div', { class: 'chart-wrap' }, [buildChart(vm.chart.points, vm.header.level)]),
+    h('main', { class: 'scroll' }, [
+      section('추천 정리', vm.recommended, '지워도 다시 만들어집니다.'),
+      section('확인 필요', vm.review, '직접 확인한 뒤 선택하세요.'),
+      empty,
+      vm.resultText ? h('pre', { class: 'result', text: vm.resultText }) : null,
+    ]),
+    h('footer', {}, [
+      h('button', { class: 'primary', text: vm.buttonLabel, disabled: vm.buttonDisabled, onClick: () => handlers.onTrash() }),
+      exclusions,
+    ]),
+  );
+}
