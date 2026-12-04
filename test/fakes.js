@@ -44,7 +44,12 @@ export function createFakeFs(initial = {}) {
     },
     async readdir(p) {
       if (!isDir(p)) throw enoent(p);
-      return childrenOf(p);
+      return childrenOf(p).map((name) => {
+        const full = `${p.endsWith('/') ? p : `${p}/`}${name}`;
+        const isSymbolicLink = full in __links;
+        const isFile = full in files;
+        return { name, isFile, isDirectory: !isFile && !isSymbolicLink, isSymbolicLink };
+      });
     },
     async stat(p) {
       if (p in files) return { isDirectory: () => false, isFile: () => true, size: files[p].length };
