@@ -48,7 +48,7 @@ test('트레이 메뉴', () => {
   const rev = [cand('/Users/me/.hermes', 8 * GiB, { tier: 'growth', growthBytes: 3.9 * GiB }), cand('/Users/me/x', GiB, { tier: 'growth', growthBytes: 1.2 * GiB })];
   const vm = buildViewModel(base({ candidates: { recommended: rec, review: rev } }));
   const labels = vm.trayMenu.map((m) => m.label);
-  assert.equal(labels[0], '94% · 여유 13.0GB');
+  assert.equal(labels[0], 'Macintosh HD 94% (13.0GB 남음)');
   assert.equal(labels[1], '정리 가능 2.0GB');
   assert.equal(labels[2], '~/.hermes +3.9GB');
   assert.deepEqual(vm.trayMenu.slice(-2), [{ label: '앱 열기', action: 'open' }, { label: '종료', action: 'quit' }]);

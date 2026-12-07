@@ -1,6 +1,8 @@
 import { formatBytes } from '../core/format.js';
 import { lockedExclusions, normalizePath, pathKey, isUnder } from '../core/paths.js';
 import { MIN_SIZE_OPTIONS, DEFAULT_MIN_BYTES, minSizeLabel } from '../core/threshold.js';
+import { MAIN_ID, MAIN_NAME, maxPercent } from '../core/volumes.js';
+import { bandOf, sizeBands, findNode } from '../core/tree.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const MAX_POINTS = 288;
@@ -29,9 +31,74 @@ export function chartRange(points) {
   return { lo: Math.min(95, Math.max(0, Math.floor(min - 5))), hi: 100 };
 }
 
-function chartPoints(history, now) {
-  const rows = history.filter((r) => r.kind === 'df' && r.t >= now - DAY_MS).sort((a, b) => a.t - b.t);
-  return sample(rows, MAX_POINTS).map((r) => ({ t: r.t, percent: r.percent }));
+// 고른 디스크의 24시간 사용률. 주 디스크는 기록의 최상위 값, 그 밖은 vols 안의 값(예전 기록에는 없다).
+function chartPoints(history, now, id = MAIN_ID) {
+  const percentOf = (r) => (id === MAIN_ID ? r.percent : r.vols?.find((v) => v.id === id)?.percent);
+  const rows = history
+    .filter((r) => r.kind === 'df' && r.t >= now - DAY_MS && Number.isFinite(percentOf(r)))
+    .sort((a, b) => a.t - b.t);
+  return sample(rows, MAX_POINTS).map((r) => ({ t: r.t, percent: percentOf(r) }));
+}
+
+const pad2 = (n) => String(n).padStart(2, '0');
+const dayStart = (t) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
+
+// "오늘 14:20 측정" / "어제 14:20 측정" / "12월 5일 14:20 측정" (현지 시각)
+export function measuredText(t, now) {
+  const d = new Date(t);
+  const hm = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  const days = Math.round((dayStart(now) - dayStart(t)) / DAY_MS);
+  const day = days === 0 ? '오늘' : days === 1 ? '어제' : `${d.getMonth() + 1}월 ${d.getDate()}일`;
+  return `${day} ${hm} 측정`;
+}
+
+// 도넛 조각: 맨 위 항목(크기 구간 색) + 나머지 사용량(주 디스크는 "홈 밖"). 분모는 사용+남음이라 채운 비율이 사용률과 맞는다.
+function donutSegments(v, tree) {
+  const cap = v.usedBytes + v.availBytes || v.totalBytes || 1;
+  const segs = [];
+  if (!tree) return [{ key: 'other', label: '사용 중', bytes: v.usedBytes, fraction: v.usedBytes / cap }];
+  const items = tree.children.filter((c) => c.bytes > 0);
+  const sum = items.reduce((s, c) => s + c.bytes, 0);
+  const fit = sum > v.usedBytes && sum > 0 ? v.usedBytes / sum : 1; // du 합계가 df 사용량보다 크면 줄여 맞춘다.
+  for (const c of items) {
+    const band = bandOf(c.rest ? c.bytes / c.rest : c.bytes); // 나머지 덩어리는 평균 크기의 구간 색
+    segs.push({ key: band.key, label: c.name, bytes: c.bytes, fraction: (c.bytes * fit) / cap });
+  }
+  const other = v.usedBytes - Math.min(v.usedBytes, tree.bytes);
+  if (other > 0) segs.push({ key: 'other', label: v.main ? '홈 밖' : '기타', bytes: other, fraction: other / cap });
+  return segs;
+}
+
+function diskView(v, { selected, tree }) {
+  return {
+    id: v.id, name: v.name, selected, main: Boolean(v.main),
+    percentText: `${v.percent}%`, level: levelOf(v.percent),
+    capacityText: `${formatBytes(v.totalBytes)} 중 ${formatBytes(v.availBytes)} 남음`,
+    busText: v.main ? '내장' : 'USB',
+    segments: donutSegments(v, tree),
+  };
+}
+
+// 고른 디스크의 크기 분포(트리맵·구간). treePath가 트리에 없으면 맨 위.
+function sizesView(v, rec, { treePath, busy, failed, now, home }) {
+  const tree = rec?.tree ?? null;
+  const rootLabel = v.main ? displayPath(normalizePath(home, home), home) : v.name;
+  const node = (treePath && findNode(tree, treePath)) || tree;
+  const crumbs = [{ label: rootLabel, path: null }];
+  if (node && tree && node !== tree) crumbs.push({ label: node.name, path: node.path });
+  const status = busy ? '크기를 재는 중' : rec ? measuredText(rec.t, now) : failed ? '측정 실패' : '크기를 재는 중';
+  return {
+    title: `${v.name} ${v.main ? '홈 폴더' : '전체'} 크기`,
+    crumbs,
+    folder: node?.path ?? (v.main ? normalizePath(home, home) : v.mount),
+    status,
+    partial: Boolean(rec?.partial),
+    tiles: (node?.children ?? []).filter((c) => c.bytes > 0).map((c) => ({
+      name: c.name, path: c.path, bytes: c.bytes, sizeText: formatBytes(c.bytes),
+      band: bandOf(c.rest ? c.bytes / c.rest : c.bytes).key, drill: !c.rest && c.children.length > 0,
+    })),
+    bands: sizeBands(node).map((b) => ({ key: b.key, label: b.label, countText: `${b.count}개`, sumText: formatBytes(b.bytes) })),
+  };
 }
 
 function resultText(result, home) {
@@ -53,7 +120,8 @@ function minSizeView(minBytes, hidden) {
   };
 }
 
-export function buildViewModel({ exclusionsBroken = false, minBytes = DEFAULT_MIN_BYTES, hidden = null, usage, history = [], candidates, selection, exclusions = [], lastResult = null, home, now = Date.now() }) {
+export function buildViewModel({ volumes: vols, selectedId = MAIN_ID, trees = {}, treePath = null, treeBusy = null, treeFailed = {},
+  exclusionsBroken = false, minBytes = DEFAULT_MIN_BYTES, hidden = null, usage, history = [], candidates, selection, exclusions = [], lastResult = null, home, now = Date.now() }) {
   const percent = usage ? usage.percent : null;
   const header = {
     percentText: usage ? `${percent}%` : '—',
@@ -69,7 +137,14 @@ export function buildViewModel({ exclusionsBroken = false, minBytes = DEFAULT_MI
   const safeSum = candidates.recommended.reduce((s, c) => s + c.bytes, 0);
   const grown = candidates.review.filter((c) => c.growthBytes > 0).sort((a, b) => b.growthBytes - a.growthBytes)[0];
 
-  const trayMenu = [{ label: usage ? `${header.percentText} · ${header.freeText}` : '사용률 측정 중', action: 'none' }];
+  // 예전 호출(usage만)도 주 디스크 한 개로 다룬다.
+  const volumes = vols ?? (usage ? [{ id: MAIN_ID, name: MAIN_NAME, main: true, ...usage }] : []);
+  const selected = volumes.find((v) => v.id === selectedId) ?? volumes.find((v) => v.main) ?? null;
+  const top = maxPercent(volumes);
+
+  const trayMenu = volumes.length
+    ? volumes.map((v) => ({ label: `${v.name} ${v.percent}% (${formatBytes(v.availBytes)} 남음)`, action: 'none' }))
+    : [{ label: '사용률 측정 중', action: 'none' }];
   trayMenu.push({ label: `정리 가능 ${formatBytes(safeSum)}`, action: 'none' });
   if (grown) trayMenu.push({ label: `${displayPath(grown.path, home)} +${formatBytes(grown.growthBytes)}`, action: 'none' });
   trayMenu.push({ label: '앱 열기', action: 'open' });
@@ -78,12 +153,15 @@ export function buildViewModel({ exclusionsBroken = false, minBytes = DEFAULT_MI
   const locked = new Set(lockedExclusions(home).map((p) => pathKey(normalizePath(p, home))));
   return {
     header,
-    chart: { points: chartPoints(history, now) },
+    chart: { points: chartPoints(history, now, selected?.id ?? MAIN_ID), level: selected ? levelOf(selected.percent) : header.level },
+    disks: volumes.map((v) => diskView(v, { selected: v === selected, tree: trees[v.id]?.tree ?? null })),
+    sizes: selected ? sizesView(selected, trees[selected.id], { treePath, busy: treeBusy === selected.id, failed: Boolean(treeFailed[selected.id]), now, home }) : null,
+    showCleanup: !selected || Boolean(selected.main),
     recommended: candidates.recommended.map((c) => ({ ...c, display: displayPath(c.path, home), selected: selection.has(c.path), sizeText: formatBytes(c.bytes), growthText: c.growthBytes ? formatBytes(c.growthBytes) : '' })),
     review: candidates.review.map((c) => ({ ...c, display: displayPath(c.path, home), selected: selection.has(c.path), sizeText: formatBytes(c.bytes), growthText: c.growthBytes ? formatBytes(c.growthBytes) : '' })),
     buttonLabel: picked.length ? `${picked.length}개 · ${formatBytes(sum)} 휴지통으로` : '선택한 항목 없음',
     buttonDisabled: picked.length === 0 || exclusionsBroken, // 예외 목록이 깨졌으면 휴지통 이동을 막는다.
-    trayTitle: usage ? `${percent}%` : '—',
+    trayTitle: top == null ? '—' : `${top}%`,
     trayMenu,
     resultText: resultText(lastResult, home),
     minSize: minSizeView(minBytes, hidden),
