@@ -20,9 +20,9 @@ function setup({ trees, measureTree, readUsage, minBytes, measure, rules = RULES
   const queue = [...usages];
   const scanner = {
     async readVolumes() { calls.readUsage++; if (readUsage) return asVolumes(await readUsage()); const u = queue.length > 1 ? queue.shift() : queue[0]; if (u instanceof Error) throw u; return asVolumes(u); },
-    async measureTree(root) {
+    async measureTree(root, opts) {
       calls.trees.push(root);
-      if (measureTree) return measureTree(root);
+      if (measureTree) return measureTree(root, opts);
       return { entries: [{ path: `${root}/a`, bytes: GiB }, { path: root, bytes: 2 * GiB }], partial: false };
     },
     async measure() { calls.measure++; if (measureError) throw measureError; return measure ? measure() : { entries }; },
@@ -506,4 +506,57 @@ test('stop: 멈추기 전에 시작한 트리 측정은 다시 시작한 뒤 끝
   await flush();
   assert.equal(calls.saveTrees.length, saves);
   assert.equal(lastFull(calls).vm.disks[0].segments.at(-1).bytes, (94 - 1) * GiB, "예전 트리(1GB) 그대로");
+});
+
+test('stop: 버린 트리 측정은 시도로 치지 않아 다시 시작한 뒤 다음 확인 때 다시 잰다', async () => {
+  let release;
+  let gated = true;
+  const measureTree = (root) => (gated ? new Promise((r) => { release = () => r({ entries: [{ path: root, bytes: GiB }], partial: false }); })
+    : { entries: [{ path: root, bytes: GiB }], partial: false });
+  const history = [{ t: NOW - 3600e3, kind: 'du', entries: [] }];
+  const { m, calls } = setup({ measureTree, history });
+  const started = m.start();
+  await flush(); await flush();
+  assert.equal(calls.trees.length, 1);
+  m.stop();
+  await m.resume();
+  release();
+  await started;
+  await flush();
+  assert.equal(calls.saveTrees.length, 0);
+  gated = false;
+  await calls.scheduled.at(-1).fn();
+  await flush();
+  assert.equal(calls.trees.length, 2);
+  assert.equal(calls.saveTrees.length, 1);
+});
+
+test('USB 디스크: 측정 중에 빼면 결과를 버리고, 다시 꽂으면 다시 잰다', async () => {
+  let release;
+  const measureTree = (root) => (root === USB
+    ? new Promise((r) => { release = () => r({ entries: [{ path: root, bytes: GiB }], partial: false }); })
+    : { entries: [{ path: root, bytes: GiB }], partial: false });
+  const { m, calls } = setup({ measureTree, usages: [[mainV(usageAt(70)), usbV(40)], usageAt(70), [mainV(usageAt(70)), usbV(40)]] });
+  const started = m.start();
+  await flush(); await flush(); await flush();
+  assert.deepEqual(calls.trees, [HOME, USB]);
+  await calls.scheduled.at(-1).fn(); // USB가 빠진 확인
+  release();
+  await started;
+  assert.ok(!calls.saveTrees.some((t) => t.U1), '빠진 디스크의 측정은 저장하지 않는다');
+  await calls.scheduled.at(-1).fn(); // 다시 꽂음
+  await flush(); await flush();
+  assert.deepEqual(calls.trees, [HOME, USB, USB]);
+});
+
+test('USB 디스크: 일부만 측정된 트리는 다시 꽂았을 때 다시 잰다, 외장 디스크는 external 옵션으로 잰다', async () => {
+  const opts = [];
+  const measureTree = (root, o) => { opts.push([root, o?.external ?? false]); return { entries: [{ path: root, bytes: GiB }], partial: root === USB }; };
+  const { m, calls } = setup({ measureTree, usages: [[mainV(usageAt(70)), usbV(40)], usageAt(70), [mainV(usageAt(70)), usbV(40)]] });
+  await m.start();
+  assert.deepEqual(opts, [[HOME, false], [USB, true]]);
+  await calls.scheduled.at(-1).fn();
+  await calls.scheduled.at(-1).fn();
+  await flush(); await flush();
+  assert.deepEqual(calls.trees, [HOME, USB, USB]);
 });

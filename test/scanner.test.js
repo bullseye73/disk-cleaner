@@ -210,3 +210,13 @@ test('measure: 타임아웃이 아니면 줄바꿈 없는 마지막 줄도 쓴�
   const { entries } = await createScanner({ childProcess: exec, fs, home: HOME }).measure({ rules: [] });
   assert.deepEqual(entries, [{ path: `${HOME}/aa`, bytes: 5 * 1024 }]);
 });
+
+test('measureTree: 외장 디스크에서 du가 권한 오류 밖의 오류로 끝나면 일부만 측정, 홈은 그대로', async () => {
+  const R = '/Volumes/D';
+  const run = (stderr, opts) => createScanner({ childProcess: createFakeExec([
+    { match: isDu, stdout: `5\t${R}/a\n9\t${R}\n`, stderr, code: 1 }, { match: isFind, stdout: '' },
+  ]), fs: createFakeFs(), home: HOME }).measureTree(R, opts);
+  assert.equal((await run(`du: ${R}/a/x: Input/output error\n`, { external: true })).partial, true);
+  assert.equal((await run(`du: ${R}/.Spotlight-V100: Operation not permitted\n`, { external: true })).partial, false, '권한 오류만이면 완전한 측정');
+  assert.equal((await run(`du: ${R}/a/x: Input/output error\n`)).partial, false, '홈(외장 아님)은 종료 코드로 판단하지 않는다');
+});

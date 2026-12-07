@@ -89,6 +89,8 @@ export function createMonitor({
     }
     if (s.stopped) return; // 측정 중에 종료했으면 기록·알림을 남기지 않는다.
     const main = volumes.find((v) => v.main);
+    const before = new Set(s.volumes.map((v) => v.id));
+    s.appeared = volumes.filter((v) => !before.has(v.id)).map((v) => v.id);
     s.volumes = volumes;
     s.usage = { totalBytes: main.totalBytes, usedBytes: main.usedBytes, availBytes: main.availBytes, percent: main.percent };
     s.usageFailed = false;
@@ -113,15 +115,22 @@ export function createMonitor({
   };
 
   // force: 다시 스캔(기한과 관계없이). 그 밖에는 기한(6시간)이 지났거나 아직 없는 디스크만.
-  function enqueueTrees({ force = false } = {}) {
+  // again: 이번 확인에서 새로 나타난 디스크 id. 그 트리가 일부만 측정이면 기한과 관계없이 다시 잰다.
+  function enqueueTrees({ force = false, again = [] } = {}) {
     if (s.stopped) return treeRun;
     for (const v of s.volumes) {
       if (treeQueue.includes(v.id) || s.treeBusy === v.id) continue;
-      if (force || isDuScanDue(treeActivity(v.id), now())) treeQueue.push(v.id);
+      const retry = again.includes(v.id) && s.trees[v.id]?.partial;
+      if (force || retry || isDuScanDue(treeActivity(v.id), now())) treeQueue.push(v.id);
     }
     if (!treeRun && treeQueue.length) treeRun = runTrees().finally(() => { treeRun = null; });
     return treeRun;
   }
+
+  const forgetAttempt = (id) => {
+    const { [id]: _, ...rest } = s.treeAttemptAt;
+    s.treeAttemptAt = rest;
+  };
 
   async function runTrees() {
     while (treeQueue.length && !s.stopped) {
@@ -135,8 +144,9 @@ export function createMonitor({
       s.treeAttemptAt = { ...s.treeAttemptAt, [id]: now() }; // 실패해도 다음 확인 때 바로 다시 돌지 않게
       refresh();
       try {
-        const { entries, partial } = await scanner.measureTree(root);
-        if (g !== gen || s.stopped) continue; // 멈추기 전에 시작한 측정은 반영하지 않는다.
+        const { entries, partial } = await scanner.measureTree(root, { external: !vol.main });
+        // 멈추기 전에 시작한 측정, 측정 중에 뺀 디스크의 측정은 버리고 시도로도 치지 않는다(다음에 다시 잰다).
+        if (g !== gen || s.stopped || !s.volumes.some((v) => v.id === id)) { forgetAttempt(id); continue; }
         s.trees = { ...s.trees, [id]: { t: now(), root, partial: Boolean(partial), tree: buildTree(entries, root) } };
         const { [id]: _, ...rest } = s.treeFailed;
         s.treeFailed = rest;
@@ -201,7 +211,7 @@ export function createMonitor({
       refresh();
       // du는 오래 걸리므로 기다리지 않는다. 끝나면 scan()이 다시 그린다.
       if (!s.scanning && isDuScanDue(duActivity(), now())) scan().catch(warn('du'));
-      enqueueTrees()?.catch(warn('크기 트리')); // 새로 꽂은 디스크·기한이 지난 트리
+      enqueueTrees({ again: s.appeared ?? [] })?.catch(warn('크기 트리')); // 새로 꽂은 디스크·기한이 지난 트리
     } catch (e) {
       warn('tick')(e);
     } finally {

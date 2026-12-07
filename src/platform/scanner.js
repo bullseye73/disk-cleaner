@@ -77,6 +77,10 @@ async function mapLimit(items, limit, fn) {
   return out;
 }
 
+// du·find 오류 중 권한 문제(Operation not permitted, Permission denied)가 아닌 줄이 있는지.
+const PERMISSION_ERROR = /Operation not permitted|Permission denied/;
+const hasRealError = (stderr) => String(stderr ?? '').split('\n').some((l) => l.trim() && !PERMISSION_ERROR.test(l));
+
 export function createScanner({ childProcess, fs, home, duTimeoutMs = DU_TIMEOUT_MS, treeTimeoutMs = TREE_TIMEOUT_MS }) {
   const h = normalizePath(home, home);
   // diskutil 결과 캐시: 장치(df 첫 열)+마운트 → 판별 결과. 꽂혀 있는 동안 바뀌지 않는다. 실패는 담지 않는다.
@@ -144,12 +148,14 @@ export function createScanner({ childProcess, fs, home, duTimeoutMs = DU_TIMEOUT
   // 크기 분포: 깊이 2까지 폴더와 파일, 다른 파일시스템으로 넘어가지 않는다.
   // macOS du는 -a 와 -d 를 함께 받지 않으므로 폴더는 du -d 2, 파일은 find -maxdepth 2 -type f -exec du -k 로 잰다.
   // 둘이 합쳐 treeTimeoutMs 안에 끝나야 한다. 제한에 걸리면 완성된 줄만 쓰고 partial.
-  async function measureTree(root) {
+  // external: 외장 디스크. du가 권한 오류 밖의 오류(예: 측정 중 디스크를 뺌)로 끝나면 일부만 측정으로 본다.
+  // 홈은 권한 오류로 끝나는 일이 흔하므로 종료 코드로 판단하지 않는다.
+  async function measureTree(root, { external = false } = {}) {
     const deadline = Date.now() + treeTimeoutMs;
     const dirs = await runCommand(childProcess, 'du', ['-k', '-x', '-d', '2', root], { timeoutMs: treeTimeoutMs });
     const entries = parseDu(dirs.timedOut ? completeLines(dirs.stdout) : dirs.stdout);
     if (entries.length === 0 && (dirs.timedOut || dirs.code !== 0)) throw new Error(dirs.stderr || 'du 출력이 없습니다');
-    let partial = dirs.timedOut;
+    let partial = dirs.timedOut || (external && dirs.code !== 0 && hasRealError(dirs.stderr));
     const left = deadline - Date.now();
     if (left > 0) {
       const files = await runCommand(childProcess, FIND, [root, '-xdev', '-maxdepth', '2', '-type', 'f', '-exec', DU, '-k', '{}', '+'], { timeoutMs: left });
