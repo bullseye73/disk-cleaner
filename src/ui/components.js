@@ -26,7 +26,7 @@ export function svg(tag, attrs = {}, children = []) {
 }
 
 import { chartRange } from './view-model.js';
-import { donutArcs } from './donut.js';
+import { donutArcs, DONUT } from './donut.js';
 import { squarify } from './treemap.js';
 import { formatBytes } from '../core/format.js';
 
@@ -96,7 +96,6 @@ export function exclusionItem(e, onRemove) {
 }
 
 // ── 디스크 도넛 ──
-const DONUT = { size: 112, r: 54, thickness: 13 };
 
 // 고리: 옅은 트랙(빈 공간) 위에 사용 조각(크기 구간 색, 홈 밖은 회색). 가운데 사용률.
 export function buildDonut(d) {

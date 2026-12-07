@@ -56,11 +56,10 @@ test('arcPath: 사분원 고리 경로(12시에서 3시)', () => {
   assert.equal(d, 'M50.00,10.00A40,40 0 0 1 90.00,50.00L80.00,50.00A30,30 0 0 0 50.00,20.00Z');
 });
 
-test('arcPath: 반 바퀴를 넘으면 large-arc 플래그 1, 한 바퀴는 닫히지 않게 조금 줄인다', () => {
+test('arcPath: 반 바퀴를 넘으면 large-arc 플래그 1, 한 바퀴는 반원 둘씩으로 그린 고리', () => {
   assert.match(arcPath(0, 0, 10, 5, 0, Math.PI * 1.5), /A10,10 0 1 1/);
   const full = arcPath(0, 0, 10, 5, 0, Math.PI * 2);
-  assert.match(full, /A10,10 0 1 1/);
-  assert.doesNotMatch(full, /NaN/);
+  assert.equal(full, 'M10.00,0.00A10,10 0 0 1 -10.00,0.00A10,10 0 0 1 10.00,0.00ZM5.00,0.00A5,5 0 0 0 -5.00,0.00A5,5 0 0 0 5.00,0.00Z');
 });
 
 test('donutArcs: 12시부터 시계 방향으로 이어지고, 합이 1을 넘으면 잘라내고, 0은 뺀다', () => {
@@ -71,4 +70,23 @@ test('donutArcs: 12시부터 시계 방향으로 이어지고, 합이 1을 넘�
   assert.ok(near(arcs[1].a0, arcs[0].a1));
   assert.ok(near(arcs[2].a1, Math.PI * 1.5), '합 1.25는 한 바퀴에서 자른다');
   assert.ok(arcs.every((a) => typeof a.d === 'string' && a.d.startsWith('M')));
+});
+
+import { DONUT } from '../src/ui/donut.js';
+// 경로를 [명령, 끝점] 목록으로: 호마다 시작점(직전 끝점)과 끝점이 달라야 그려진다.
+const segments = (d) => [...d.matchAll(/([MLA])([^MLAZ]*)/g)].map(([, cmd, args]) => {
+  const nums = args.trim().split(/[ ,]+/).map(Number);
+  return { cmd, end: nums.slice(-2).map((n) => n.toFixed(2)).join(','), r: cmd === 'A' ? nums[0] : null };
+});
+test('donutArcs: 한 바퀴(1, 0.99999)는 실제 반지름에서 두 반원 고리로 그린다(원판이 되지 않는다)', () => {
+  const c = DONUT.size / 2;
+  for (const fraction of [1, 0.99999]) {
+    const [a] = donutArcs([{ key: 'x', fraction }], { cx: c, cy: c, r: DONUT.r, thickness: DONUT.thickness });
+    const segs = segments(a.d);
+    for (let i = 1; i < segs.length; i++) {
+      if (segs[i].cmd === 'A') assert.notEqual(segs[i].end, segs[i - 1].end, `호의 시작과 끝이 같다: ${a.d}`);
+    }
+    assert.equal(segs.filter((x) => x.cmd === 'A' && x.r === DONUT.r).length, 2, '바깥 반원 두 개');
+    assert.equal(segs.filter((x) => x.cmd === 'A' && x.r === DONUT.r - DONUT.thickness).length, 2, '안쪽 반원 두 개');
+  }
 });
