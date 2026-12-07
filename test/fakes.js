@@ -66,6 +66,7 @@ export function createFakeFs(initial = {}) {
  * 데스크톱 childProcess 모양의 가짜. 응답 모양:
  *   { match: (cmd, args) => boolean, stdout?: string, stderr?: string, code?: number, hang?: boolean }
  * - 매치되는 응답이 없으면 'error' 이벤트(Error('ENOENT: no fake response for <cmd>'))를 낸다.
+ * - chunks: [Uint8Array|string] 이면 stdout 조각을 하나씩 낸다(멀티바이트 문자가 잘린 조각 시험용).
  * - hang: true 이면 kill() 전까지 끝나지 않고, kill() 뒤 exit(null, 'SIGTERM')을 낸다.
  * 모든 호출은 .calls 에 { cmd, args } 로 기록된다.
  */
@@ -103,6 +104,7 @@ export function createFakeExec(responses = []) {
           emit('error', new Error(`ENOENT: no fake response for ${cmd}`));
           return;
         }
+        for (const c of res.chunks ?? []) emit('out', c); // 바이트 조각(Uint8Array) 그대로
         if (res.stdout) emit('out', res.stdout);
         if (res.stderr) emit('err', res.stderr);
         if (!res.hang) finish(res.code ?? 0, null);

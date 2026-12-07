@@ -240,3 +240,12 @@ test('readVolumes: 실패한 diskutil은 5분 동안 다시 묻지 않는다', a
   await sc.readVolumes();
   assert.equal(hdd(), 2);
 });
+
+test('runCommand: 바이트 조각 사이에서 잘린 한글도 깨지지 않는다(문자열 조각은 그대로)', async () => {
+  const bytes = new TextEncoder().encode('5\t/Volumes/백업/사진\n');
+  const cut = 12; // "백"(11~13바이트) 가운데
+  const exec = createFakeExec([{ match: () => true, chunks: [bytes.slice(0, cut), bytes.slice(cut)] }]);
+  assert.equal((await runCommand(exec, 'du', [], { timeoutMs: 1000 })).stdout, '5\t/Volumes/백업/사진\n');
+  const strs = createFakeExec([{ match: () => true, chunks: ['가', '나'] }]);
+  assert.equal((await runCommand(strs, 'x', [], { timeoutMs: 1000 })).stdout, '가나');
+});

@@ -17,6 +17,15 @@ const MAX_DEPTH = 4;
 const TARGET_NAMES = new Set(['target', 'node_modules', '.venv']);
 const NO_DESCEND = new Set(['node_modules', '.git', 'target', '.venv']);
 
+// 조각을 문자열로. 인자 없이 부르면 남은 바이트를 비운다.
+function textReader() {
+  const decoder = new TextDecoder('utf-8');
+  return (chunk) => {
+    if (chunk === undefined) return decoder.decode();
+    return typeof chunk === 'string' ? chunk : decoder.decode(chunk, { stream: true });
+  };
+}
+
 export function runCommand(childProcess, cmd, args, { timeoutMs = DU_TIMEOUT_MS } = {}) {
   return new Promise((resolve) => {
     let stdout = '';
@@ -26,6 +35,7 @@ export function runCommand(childProcess, cmd, args, { timeoutMs = DU_TIMEOUT_MS 
     const finish = (code, timedOut = false) => {
       if (settled) return;
       settled = true;
+      if (!timedOut) { stdout += outText(); stderr += errText(); } // 남은 바이트(시간 제한이면 잘린 줄이라 버린다)
       clearTimeout(timer);
       resolve({ stdout, stderr, code, timedOut });
     };
@@ -35,8 +45,11 @@ export function runCommand(childProcess, cmd, args, { timeoutMs = DU_TIMEOUT_MS 
     } catch (err) {
       return resolve({ stdout: '', stderr: err.message, code: null, timedOut: false });
     }
-    child.stdout.on('data', (c) => { stdout += c; });
-    child.stderr.on('data', (c) => { stderr += c; });
+    // 바이트 조각은 스트림 모드로 풀어 조각 경계에서 잘린 한글(멀티바이트)이 깨지지 않게 한다. 문자열 조각은 그대로.
+    const outText = textReader();
+    const errText = textReader();
+    child.stdout.on('data', (c) => { stdout += outText(c); });
+    child.stderr.on('data', (c) => { stderr += errText(c); });
     child.on('error', (err) => {
       if (settled) return;
       settled = true;
