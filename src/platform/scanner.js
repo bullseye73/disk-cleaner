@@ -10,6 +10,8 @@ const DF_TIMEOUT_MS = 30000;
 const DISKUTIL_TIMEOUT_MS = 10000;
 const TREE_TIMEOUT_MS = 10 * 60e3;
 const DISKUTIL = '/usr/sbin/diskutil';
+const FIND = '/usr/bin/find';
+const DU = '/usr/bin/du';
 const MAX_DEPTH = 4;
 const TARGET_NAMES = new Set(['target', 'node_modules', '.venv']);
 const NO_DESCEND = new Set(['node_modules', '.git', 'target', '.venv']);
@@ -139,12 +141,24 @@ export function createScanner({ childProcess, fs, home, duTimeoutMs = DU_TIMEOUT
     return volumes;
   }
 
-  // 크기 분포용 du: 깊이 2까지 파일·폴더 모두, 다른 파일시스템으로 넘어가지 않는다.
+  // 크기 분포: 깊이 2까지 폴더와 파일, 다른 파일시스템으로 넘어가지 않는다.
+  // macOS du는 -a 와 -d 를 함께 받지 않으므로 폴더는 du -d 2, 파일은 find -maxdepth 2 -type f -exec du -k 로 잰다.
+  // 둘이 합쳐 treeTimeoutMs 안에 끝나야 한다. 제한에 걸리면 완성된 줄만 쓰고 partial.
   async function measureTree(root) {
-    const { stdout, code, timedOut, stderr } = await runCommand(childProcess, 'du', ['-k', '-a', '-x', '-d', '2', root], { timeoutMs: treeTimeoutMs });
-    const entries = parseDu(timedOut ? completeLines(stdout) : stdout);
-    if (entries.length === 0 && (timedOut || code !== 0)) throw new Error(stderr || 'du 출력이 없습니다');
-    return { entries, partial: timedOut };
+    const deadline = Date.now() + treeTimeoutMs;
+    const dirs = await runCommand(childProcess, 'du', ['-k', '-x', '-d', '2', root], { timeoutMs: treeTimeoutMs });
+    const entries = parseDu(dirs.timedOut ? completeLines(dirs.stdout) : dirs.stdout);
+    if (entries.length === 0 && (dirs.timedOut || dirs.code !== 0)) throw new Error(dirs.stderr || 'du 출력이 없습니다');
+    let partial = dirs.timedOut;
+    const left = deadline - Date.now();
+    if (left > 0) {
+      const files = await runCommand(childProcess, FIND, [root, '-xdev', '-maxdepth', '2', '-type', 'f', '-exec', DU, '-k', '{}', '+'], { timeoutMs: left });
+      entries.push(...parseDu(files.timedOut ? completeLines(files.stdout) : files.stdout));
+      partial = partial || files.timedOut;
+    } else {
+      partial = true;
+    }
+    return { entries, partial };
   }
 
   async function measure(rules) {

@@ -84,15 +84,31 @@ test('readVolumes: 주 디스크 줄이 없으면 throw', async () => {
   await assert.rejects(createScanner({ childProcess: exec, fs: createFakeFs(), home: HOME }).readVolumes(), /주 디스크/);
 });
 
-test('measureTree: du -k -a -x -d 2 <root>, 타임아웃이면 완성된 줄만 쓰고 partial', async () => {
+// macOS du는 -a 와 -d 를 함께 쓸 수 없다: 폴더는 du -d 2, 파일은 find -maxdepth 2 -type f -exec du -k 로 따로 잰다.
+const isFind = (c) => c === '/usr/bin/find';
+test('measureTree: 폴더(du -k -x -d 2)와 파일(find … -exec du -k)을 합친다', async () => {
   const R = '/Volumes/HDD 1T';
-  const ok = createFakeExec([{ match: isDu, stdout: `5\t${R}/a\n9\t${R}\n`, code: 1 }]);
-  const sc = createScanner({ childProcess: ok, fs: createFakeFs(), home: HOME });
-  assert.deepEqual(await sc.measureTree(R), { entries: [{ path: `${R}/a`, bytes: 5120 }, { path: R, bytes: 9216 }], partial: false });
-  assert.deepEqual(ok.calls[0], { cmd: 'du', args: ['-k', '-a', '-x', '-d', '2', R] });
-  const slow = createFakeExec([{ match: isDu, stdout: `5\t${R}/a\n9\t${R}/b`, hang: true }]);
+  const exec = createFakeExec([
+    { match: isDu, stdout: `5\t${R}/a\n9\t${R}\n`, code: 1 },
+    { match: isFind, stdout: `2\t${R}/f.bin\n1\t${R}/a/g\n` },
+  ]);
+  const sc = createScanner({ childProcess: exec, fs: createFakeFs(), home: HOME });
+  assert.deepEqual(await sc.measureTree(R), { partial: false, entries: [
+    { path: `${R}/a`, bytes: 5120 }, { path: R, bytes: 9216 }, { path: `${R}/f.bin`, bytes: 2048 }, { path: `${R}/a/g`, bytes: 1024 },
+  ] });
+  assert.deepEqual(exec.calls.map((c) => [c.cmd, c.args]), [
+    ['du', ['-k', '-x', '-d', '2', R]],
+    ['/usr/bin/find', [R, '-xdev', '-maxdepth', '2', '-type', 'f', '-exec', '/usr/bin/du', '-k', '{}', '+']],
+  ]);
+});
+
+test('measureTree: 시간 제한에 걸리면 완성된 줄만 쓰고 partial, 남은 시간이 없으면 파일 측정은 건너뛴다', async () => {
+  const R = '/Volumes/D';
+  const slow = createFakeExec([{ match: isDu, stdout: `5\t${R}/a\n9\t${R}/b`, hang: true }, { match: isFind, stdout: `1\t${R}/f\n` }]);
   const r = await createScanner({ childProcess: slow, fs: createFakeFs(), home: HOME, treeTimeoutMs: 20 }).measureTree(R);
-  assert.deepEqual(r, { entries: [{ path: `${R}/a`, bytes: 5120 }], partial: true });
+  assert.equal(r.partial, true);
+  assert.deepEqual(r.entries.slice(0, 1), [{ path: `${R}/a`, bytes: 5120 }]);
+  assert.ok(!r.entries.some((e) => e.path === `${R}/b`));
 });
 
 test('measureTree: 실행 실패(출력 없음)면 throw', async () => {
