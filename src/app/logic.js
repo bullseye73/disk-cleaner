@@ -53,11 +53,11 @@ export function nextSelection(prevSelection, prevCandidates, nextCandidates) {
 export const badgeText = (percent) => (Number.isFinite(percent) && percent >= 90 ? `${percent}%` : '');
 
 // 메뉴바 항목: 메뉴 없이 누르면 onClick(팝오버). 메뉴가 있으면 macOS가 click을 부르지 않는다.
-export function trayOptions(vm, icon, { onClick }) {
+export function trayOptions(vm, icon, { onClick, titlePrefix = '' }) {
   return {
     icon,
     iconIsTemplate: true,
-    title: vm.trayTitle,
+    title: `${titlePrefix}${vm.trayTitle ?? ''}`.slice(0, 30) || undefined,
     toolTip: (vm.trayTip ?? 'Disk Cleaner').slice(0, 100),
     click: onClick,
   };
@@ -66,10 +66,9 @@ export function trayOptions(vm, icon, { onClick }) {
 // 트레이를 눌렀을 때: 보이는 팝오버면 닫는다. 트레이를 누르는 순간 창이 포커스를 잃어 막 닫혔다면(blurHiddenAt)
 // 그 누름은 "닫기"였으므로 다시 열지 않는다. 그 밖에는 팝오버로 연다.
 const BLUR_TOGGLE_MS = 400;
-// fullVisible: 전체 화면이 떠 있음 → 트레이 클릭으로 숨긴다(전체 정보 보기/숨기기).
-export function trayClickAction({ mode, visible, fullVisible = false, blurHiddenAt = null, now }) {
+// 트레이 클릭은 간단한 보기(팝오버)를 보이고 숨기기만 한다. 전체 화면이 떠 있으면 팝오버로 바꾼다.
+export function trayClickAction({ mode, visible, blurHiddenAt = null, now }) {
   if (mode === 'popover' && visible) return 'hide';
-  if (mode === 'full' && fullVisible) return 'hide';
   if (mode === 'popover' && blurHiddenAt != null && now - blurHiddenAt < BLUR_TOGGLE_MS) return 'none';
   return 'popover';
 }

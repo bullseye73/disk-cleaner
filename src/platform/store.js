@@ -18,8 +18,8 @@ const key = pathKey;
 const isTreeNode = (n) => isObject(n) && typeof n.name === 'string' && Number.isFinite(n.bytes) && Array.isArray(n.children);
 const isTreeRecord = (r) => isObject(r) && Number.isFinite(r.t) && typeof r.root === 'string' && isTreeNode(r.tree);
 
-export function createStore({ fs, home, defaultRules, now = () => Date.now() }) {
-  const dir = `${normalizePath(home, home)}/.disk-cleaner`;
+export function createStore({ fs, home, defaultRules, now = () => Date.now(), dirName = '.disk-cleaner' }) {
+  const dir = `${normalizePath(home, home)}/${dirName}`;
   const file = (name) => `${dir}/${name}`;
   const warned = new Set();
   const warnOnce = (name, err) => {

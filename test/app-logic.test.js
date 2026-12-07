@@ -181,11 +181,16 @@ test('trayClickAction: 보이는 팝오버면 닫고, 아니면 팝오버를 연
   assert.equal(trayClickAction({ mode: 'popover', visible: true, now: 1000 }), 'hide');
   assert.equal(trayClickAction({ mode: 'popover', visible: false, now: 1000 }), 'popover');
   assert.equal(trayClickAction({ mode: 'full', visible: true, now: 1000 }), 'popover');
-  // 전체 화면이 떠 있으면 트레이 클릭은 숨기기(전체 정보 보기/숨기기 토글)
-  assert.equal(trayClickAction({ mode: 'full', visible: false, fullVisible: true, now: 1000 }), 'hide');
-  assert.equal(trayClickAction({ mode: 'full', visible: false, fullVisible: false, now: 1000 }), 'popover');
+  // 전체 화면이 떠 있어도 트레이 클릭은 간단한 보기(팝오버)로 바꾼다. 클릭은 팝오버 보이기/숨기기만 한다.
+  assert.equal(trayClickAction({ mode: 'full', visible: false, now: 1000 }), 'popover');
   assert.equal(trayClickAction({ mode: 'popover', visible: false, blurHiddenAt: 800, now: 1000 }), 'none');
   assert.equal(trayClickAction({ mode: 'popover', visible: false, blurHiddenAt: 100, now: 1000 }), 'popover');
+});
+
+test('trayOptions: titlePrefix가 있으면 메뉴바 글자 앞에 붙인다(검증용 사본을 본 앱과 구분)', () => {
+  const o = trayOptions({ trayTitle: '79%' }, 'data:icon', { onClick: () => {}, titlePrefix: '테스트 ' });
+  assert.equal(o.title, '테스트 79%');
+  assert.equal(trayOptions({ trayTitle: '79%' }, 'data:icon', { onClick: () => {} }).title, '79%');
 });
 
 test('popoverSize: 디스크 3개까지 한 줄(칸 150px), 넘으면 줄을 늘린다', () => {

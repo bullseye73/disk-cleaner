@@ -19,6 +19,14 @@ const quiet = (fn) => async () => {
   try { await fn(warns); } finally { console.warn = orig; }
 };
 
+test('dirName을 주면 그 폴더에 저장한다(검증용 사본이 본 앱 데이터와 섞이지 않게)', async () => {
+  const fs = createFakeFs({});
+  const store = createStore({ fs, home, defaultRules, dirName: '.disk-cleaner-test' });
+  await store.loadRules();
+  assert.ok(fs.files[`${home}/.disk-cleaner-test/rules.json`]);
+  assert.equal(fs.files[`${dir}/rules.json`], undefined);
+});
+
 test('빈 fs에서 loadRules는 기본 규칙을 돌려주고 파일을 만든다', async () => {
   const { fs, store } = mk();
   assert.deepEqual(await store.loadRules(), defaultRules);

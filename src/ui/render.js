@@ -1,5 +1,6 @@
 import { h, buildChart, fitWidth, CHART, candidateRow, exclusionItem, closeAllMenus, diskCard, fillDiskCard, buildTreemap, bandsRow } from './components.js';
 import { APP_VERSION } from '../version.js';
+import { CHANNEL } from '../channel.js';
 
 // 화면 상태(펼침)는 DOM이 아니라 이 모듈 안에 둬서 다시 그려도 유지한다.
 const ui = { exOpen: false, draft: '', tree: { folder: null, key: null }, entering: false };
@@ -133,7 +134,7 @@ export function render(root, vm, handlers) {
   root.replaceChildren(
     header,
     h('main', { class: 'scroll' }, [disks, chart, sizes, cleanup]),
-    h('footer', { class: 'foot' }, [h('span', { class: 'version', text: `v${APP_VERSION}` })]),
+    h('footer', { class: 'foot' }, [h('span', { class: 'version', text: `v${APP_VERSION}${CHANNEL.versionSuffix}` })]),
   );
   root.querySelector('.scroll').scrollTop = prevScroll;
 }

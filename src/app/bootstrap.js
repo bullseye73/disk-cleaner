@@ -8,11 +8,18 @@ import { createScanner } from '../platform/scanner.js';
 import { trashSelected, expandExclusions } from '../platform/cleaner.js';
 import { permissionPlan, trayOptions, trayClickAction, popoverSize, popoverBounds, dedupe } from './logic.js';
 import { createMonitor } from './monitor.js';
+import { CHANNEL } from '../channel.js';
+import { createTrace } from '../platform/trace.js';
 
 // 매번 같은 값이어야 한다(다르면 창을 다시 만들고 페이지가 다시 로드된다).
 const WINDOW_OPTIONS = { titleBarStyle: 'hiddenInset', width: 520, height: 760 };
 const FULL_SIZE = { width: WINDOW_OPTIONS.width, height: WINDOW_OPTIONS.height };
-const warn = (what) => (e) => console.warn(`[disk-cleaner] ${what}: ${e?.message ?? e}`);
+// 검증용 사본에서는 경고와 창 이벤트를 trace 파일에도 남긴다(boot에서 연결).
+let trace = () => {};
+const warn = (what) => (e) => {
+  console.warn(`[disk-cleaner] ${what}: ${e?.message ?? e}`);
+  trace('경고', { what, error: String(e?.message ?? e) });
+};
 const attempt = (what, fn) => {
   try { return Promise.resolve(fn()).catch(warn(what)); } catch (e) { warn(what)(e); return Promise.resolve(); }
 };
@@ -149,7 +156,14 @@ export async function boot(root, { defaultRules }) {
   }
 
   gate(root, { title: 'Disk Cleaner', lines: ['디스크 사용량을 확인하는 중…'] });
-  const store = createStore({ fs: desktop.fs, home, defaultRules });
+  const store = createStore({ fs: desktop.fs, home, defaultRules, dirName: CHANNEL.dataDir });
+  if (CHANNEL.channel === 'test') {
+    await attempt('trace mkdir', () => desktop.fs.mkdir(`${home}/${CHANNEL.dataDir}`, { recursive: true }));
+    trace = createTrace({ fs: desktop.fs, file: `${home}/${CHANNEL.dataDir}/trace.log` });
+    trace('시작', { overlay: plan.overlay, menuBar: plan.menuBar, visibility: document.visibilityState, focus: document.hasFocus() });
+    for (const ev of ['blur', 'focus']) window.addEventListener(ev, () => trace(`window.${ev}`, { visibility: document.visibilityState }));
+    document.addEventListener('visibilitychange', () => trace('visibilitychange', { visibility: document.visibilityState }));
+  }
   const scanner = createScanner({ childProcess: desktop.childProcess, fs: desktop.fs, home });
   const [rules, ex, settings] = await Promise.all([store.loadRules(), store.loadExclusions(), store.loadSettings()]);
   // 알림·메뉴바는 나중에 허용될 수 있으므로 현재 상태를 담아 두고 호출할 때 확인한다.
@@ -162,18 +176,24 @@ export async function boot(root, { defaultRules }) {
   // seq: 창 전환 세대. 전환 중에 다른 전환(숨기기·다시 열기)이 끼면 앞의 전환은 결과를 남기지 않는다.
   // spot: 팝오버를 연 순간의 포인터와 화면 목록(overlay 권한이 없거나 읽지 못하면 null → 오른쪽 위 고정).
   const win = { mode: 'full', popoverShown: false, blurHiddenAt: null, fullBounds: null, seq: 0, popoverDisks: 0, spot: null };
-  const hideWindow = () => { win.seq += 1; win.popoverShown = false; return attempt('window.hide', () => desktop.window.hide()); };
+  const hideWindow = (why) => {
+    trace('hide', { why, mode: win.mode });
+    win.seq += 1; win.popoverShown = false;
+    return attempt('window.hide', () => desktop.window.hide());
+  };
   const readSpot = async () => {
     if (!features.overlay || !desktop.screen) return null;
     try {
       const [cursor, displays] = await Promise.all([desktop.screen.getCursorScreenPoint(), desktop.screen.getAllDisplays()]);
+      trace('포인터', { cursor, displays: displays.map((d) => ({ bounds: d.bounds, workArea: d.workArea })) });
       return { cursor, displays };
     } catch (e) { warn('screen')(e); return null; }
   };
   const placePopover = async (n) => {
     const bounds = win.spot && popoverBounds(win.spot.cursor, popoverSize(n), win.spot.displays);
+    trace('팝오버 자리', { n, bounds });
     if (bounds) {
-      try { await desktop.window.setBounds(bounds); return; } catch (e) { warn('window.setBounds')(e); }
+      try { await desktop.window.setBounds(bounds); trace('setBounds 끝', await desktop.window.getBounds().catch((e) => String(e))); return; } catch (e) { warn('window.setBounds')(e); }
     }
     await desktop.window.place({ anchor: 'top_right', margin: 8, ...popoverSize(n) });
   };
@@ -183,13 +203,16 @@ export async function boot(root, { defaultRules }) {
   };
   const showPopover = async () => {
     const seq = ++win.seq;
-    win.spot = await readSpot(); // 누른 순간의 포인터 자리(창을 띄우기 전에 읽는다)
+    trace('showPopover 시작', { seq, mode: win.mode });
+    win.spot = await readSpot();
+    trace('포인터 읽음', { seq, now: win.seq, spot: !!win.spot }); // 누른 순간의 포인터 자리(창을 띄우기 전에 읽는다)
     if (seq !== win.seq) return;
     // 전체 화면이 떠 있었으면 그 자리·크기를 기억했다가 "전체 보기" 때 돌려준다.
     if (win.mode === 'full' && document.visibilityState === 'visible') {
       try { win.fullBounds = await desktop.window.getBounds(); } catch (e) { warn('window.getBounds')(e); }
     }
     await attempt('window.show', () => desktop.window.show());
+    trace('show 끝', { seq, now: win.seq, visibility: document.visibilityState, focus: document.hasFocus() });
     const n = view?.diskCount() ?? 1;
     try {
       await placePopover(n); // 크기를 먼저 바꾸고 그린다(큰 창에 팝오버가 잠깐 보이지 않게)
@@ -198,13 +221,15 @@ export async function boot(root, { defaultRules }) {
       if (seq === win.seq) await showFull(); // 작게 만들 수 없으면 전체 화면으로
       return;
     }
-    if (seq !== win.seq) return; // 그사이 닫혔거나 다른 전환이 시작됐다
+    if (seq !== win.seq) { trace('showPopover 취소', { seq, now: win.seq }); return; } // 그사이 닫혔거나 다른 전환이 시작됐다
     Object.assign(win, { mode: 'popover', popoverShown: true, popoverDisks: n });
+    trace('팝오버 열림', { seq });
     monitor?.redraw();
     monitor?.onWindowOpen().catch(warn('창 열기 스캔'));
   };
   async function showFull() {
     const seq = ++win.seq;
+    trace('showFull', { seq });
     win.popoverShown = false;
     await attempt('window.show', () => desktop.window.show());
     await restoreFull();
@@ -219,31 +244,25 @@ export async function boot(root, { defaultRules }) {
     win.popoverDisks = n;
     attempt('window.place', () => placePopover(n));
   };
-  // 전체 화면을 숨길 때 자리·크기를 기억해 두고 "전체 보기" 때 돌려준다.
-  const hideFull = async () => {
-    try { win.fullBounds = await desktop.window.getBounds(); } catch (e) { warn('window.getBounds')(e); }
-    await hideWindow();
-  };
   const onTrayClick = () => {
-    const fullVisible = win.mode === 'full' && document.visibilityState === 'visible';
-    const action = trayClickAction({ mode: win.mode, visible: win.popoverShown, fullVisible, blurHiddenAt: win.blurHiddenAt, now: Date.now() });
+    const action = trayClickAction({ mode: win.mode, visible: win.popoverShown, blurHiddenAt: win.blurHiddenAt, now: Date.now() });
+    trace('트레이 클릭', { action, mode: win.mode, popoverShown: win.popoverShown, blurHiddenAt: win.blurHiddenAt, visibility: document.visibilityState });
     win.blurHiddenAt = null; // 한 번 쓰면 지운다
-    if (action === 'hide' && win.mode === 'full') hideFull().catch(warn('전체 화면 숨기기'));
-    else if (action === 'hide') hideWindow();
+    if (action === 'hide') hideWindow('tray');
     else if (action === 'popover') showPopover().catch(warn('팝오버'));
   };
   // 팝오버는 다른 곳을 누르거나 Esc를 누르면 닫힌다(메뉴처럼). 트레이를 눌러 닫힌 경우는 trayClickAction이 다시 열지 않게 거른다.
   window.addEventListener('blur', () => {
     if (win.mode !== 'popover' || !win.popoverShown) return;
     win.blurHiddenAt = Date.now();
-    hideWindow();
+    hideWindow('blur');
   });
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && win.mode === 'popover' && win.popoverShown) hideWindow();
+    if (e.key === 'Escape' && win.mode === 'popover' && win.popoverShown) hideWindow('esc');
   });
 
   // dedupe는 성공한 호출만 기억하므로 실패한 tray.set·setBadge는 다음 갱신 때 다시 시도된다.
-  const setTray = dedupe((vm) => desktop.tray.set(trayOptions(vm, trayIcon ??= drawTrayIcon(), { onClick: onTrayClick })),
+  const setTray = dedupe((vm) => desktop.tray.set(trayOptions(vm, trayIcon ??= drawTrayIcon(), { onClick: onTrayClick, titlePrefix: CHANNEL.channel === 'test' ? '테스트 ' : '' })),
     (vm) => JSON.stringify([vm.trayTitle, vm.trayTip]));
   const setBadge = dedupe((text) => desktop.app.dock.setBadge(text), String);
   const notice = createNotice(desktop, (next) => {
@@ -275,7 +294,7 @@ export async function boot(root, { defaultRules }) {
     home, rules, minBytes: settings.minBytes, exclusions: ex.paths, exclusionsBroken: ex.broken, store, scanner,
     resolveExclusions: (list) => expandExclusions(list, { fs: desktop.fs, home }),
     notify: (body) => { if (features.notifications) attempt('notification.show', () => desktop.notification.show({ body })); },
-    setTray: (vm) => { if (features.menuBar) attempt('tray.set', () => setTray(vm)); },
+    setTray: (vm) => { trace('tray.set 요청', { menuBar: features.menuBar, title: vm.trayTitle }); if (features.menuBar) attempt('tray.set', () => setTray(vm)); },
     setBadge: (text) => attempt('dock.setBadge', () => setBadge(text)),
     view: (view = createView(root, notice.el, notice.setMessage, {
       getMode: () => win.mode,
