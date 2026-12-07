@@ -90,3 +90,14 @@ test('donutArcs: 한 바퀴(1, 0.99999)는 실제 반지름에서 두 반원 고
     assert.equal(segs.filter((x) => x.cmd === 'A' && x.r === DONUT.r - DONUT.thickness).length, 2, '안쪽 반원 두 개');
   }
 });
+
+import { treemapHeight, tileKey } from '../src/ui/treemap.js';
+test('treemapHeight: 폭의 0.42배, 200~340px', () => {
+  assert.equal(treemapHeight(300), 200);
+  assert.equal(treemapHeight(600), 252);
+  assert.equal(treemapHeight(1200), 340);
+});
+test('tileKey: 경로, 나머지 묶음은 이름', () => {
+  assert.equal(tileKey({ path: '/a', name: 'a' }), '/a');
+  assert.equal(tileKey({ path: null, name: '나머지 3개' }), 'rest:나머지 3개');
+});

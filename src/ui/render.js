@@ -1,8 +1,8 @@
-import { h, buildChart, candidateRow, exclusionItem, closeAllMenus, diskCard, fillDiskCard, buildTreemap, bandsRow } from './components.js';
+import { h, buildChart, fitWidth, CHART, candidateRow, exclusionItem, closeAllMenus, diskCard, fillDiskCard, buildTreemap, bandsRow } from './components.js';
 import { APP_VERSION } from '../version.js';
 
 // 화면 상태(펼침)는 DOM이 아니라 이 모듈 안에 둬서 다시 그려도 유지한다.
-const ui = { exOpen: false, draft: '' };
+const ui = { exOpen: false, draft: '', tree: { folder: null, key: null }, entering: false };
 // 가장 최근 vm/handlers. updateLive가 갱신하므로 이후 다시 그려도 오래된 값으로 돌아가지 않는다.
 const latest = { vm: null, handlers: null };
 let outsideClickBound = false;
@@ -17,8 +17,14 @@ export function updateLive(root, vm) {
     if (card) fillDiskCard(card, d);
   }
   const chart = root.querySelector('[data-region="chart"] .chart-box');
-  if (chart) chart.replaceChildren(buildChart(vm.chart.points, vm.chart.level ?? vm.header.level, chartLabel(vm)));
+  if (chart) drawChart(chart, Math.round(chart.clientWidth) || CHART.w);
 }
+
+// 그래프는 상자 폭에 맞춰 그린다. 값은 늘 가장 최근 vm에서 읽는다(폭이 바뀌어 다시 그려도 오래된 값이 아니게).
+const drawChart = (box, w) => {
+  const vm = latest.vm;
+  box.replaceChildren(buildChart(vm.chart.points, vm.chart.level ?? vm.header.level, chartLabel(vm), w));
+};
 
 const selectedDisk = (vm) => (vm.disks ?? []).find((d) => d.selected) ?? null;
 const chartLabel = (vm) => `${selectedDisk(vm)?.name ?? '디스크'} 24시간 사용률`;
@@ -54,27 +60,39 @@ export function render(root, vm, handlers) {
       ? vm.disks.map((d) => diskCard(d, handlers.onSelectVolume))
       : [h('p', { class: 'muted-note', text: vm.usageError ?? '사용률 측정 중' })]);
 
+  const chartBox = h('div', { class: 'chart-box' });
+  fitWidth(chartBox, (w) => drawChart(chartBox, w), CHART.w);
   const chart = h('section', { class: 'chart-wrap', 'data-region': 'chart' }, [
     h('h2', { text: chartLabel(vm) }),
-    h('div', { class: 'chart-box' }, [buildChart(vm.chart.points, vm.chart.level ?? vm.header.level, chartLabel(vm))]),
+    chartBox,
   ]);
 
   const sz = vm.sizes;
+  // 트리맵에서 고른 타일은 같은 폴더를 보는 동안 다시 그려도 남는다. 폴더를 바꾸면 고르지 않은 상태로.
+  if (sz && ui.tree.folder !== sz.folder) ui.tree = { folder: sz.folder, key: null };
+  const openFolder = (path) => { ui.entering = true; handlers.onOpenFolder?.(path); };
   const sizes = sz ? h('section', { class: 'sizes', 'data-region': 'sizes' }, [
     h('h2', { text: sz.title }),
     h('div', { class: 'size-bar' }, [
+      sz.up ? h('button', { class: 'ghost small up', type: 'button', text: '‹ 위로', 'aria-label': `${sz.up.label}(으)로 돌아가기`, onClick: () => openFolder(sz.up.path) }) : null,
       h('nav', { class: 'crumbs', 'aria-label': '폴더 경로' }, sz.crumbs.map((c, i) => (i === sz.crumbs.length - 1
         ? h('span', { class: 'crumb here', text: c.label, 'aria-current': 'location' })
-        : h('button', { class: 'crumb', type: 'button', text: c.label, onClick: () => handlers.onOpenFolder?.(c.path) })))),
+        : h('button', { class: 'crumb', type: 'button', text: c.label, onClick: () => openFolder(c.path) })))),
       h('span', { class: 'size-status', text: sz.status }),
       sz.partial ? h('span', { class: 'tag', text: '일부만 측정' }) : null,
       h('button', { class: 'ghost small', type: 'button', text: 'Finder에서 보기', onClick: () => handlers.onReveal(sz.folder) }),
     ]),
     sz.tiles.length
-      ? buildTreemap(sz.tiles, (path) => handlers.onOpenFolder?.(path))
+      ? buildTreemap(sz.tiles, {
+        selectedKey: ui.tree.key, enter: ui.entering,
+        onSelect: (key) => { ui.tree.key = key; },
+        onOpen: openFolder,
+        onReveal: (path) => handlers.onReveal(path),
+      })
       : h('div', { class: 'treemap empty' }, [h('span', { text: sz.status })]),
     bandsRow(sz.bands),
   ]) : null;
+  ui.entering = false;
 
   const input = h('input', { type: 'text', class: 'path-input', placeholder: '~/폴더 경로', value: ui.draft, 'aria-label': '예외로 추가할 경로',
     onInput: (e) => { ui.draft = e.target.value; },

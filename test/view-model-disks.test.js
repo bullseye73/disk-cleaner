@@ -62,7 +62,7 @@ test('그래프: 고른 디스크의 기록(vols), 예전 기록(vols 없음)은
 test('크기: 제목, 경로, 타일(하위 있는 것만 들어감), 측정 시각, 구간', () => {
   const vm = buildViewModel(base());
   assert.equal(vm.sizes.title, 'Macintosh HD 홈 폴더 크기');
-  assert.deepEqual(vm.sizes.crumbs, [{ label: '~', path: null }]);
+  assert.deepEqual(vm.sizes.crumbs, [{ label: '홈', path: null }]);
   assert.equal(vm.sizes.folder, home);
   assert.equal(vm.sizes.status, '오늘 14:20 측정');
   assert.equal(vm.sizes.partial, false);
@@ -76,7 +76,7 @@ test('크기: 제목, 경로, 타일(하위 있는 것만 들어감), 측정 시
 
 test('크기: 폴더로 들어가면 경로 줄과 그 폴더의 타일', () => {
   const vm = buildViewModel(base({ treePath: `${home}/Library` }));
-  assert.deepEqual(vm.sizes.crumbs, [{ label: '~', path: null }, { label: 'Library', path: `${home}/Library` }]);
+  assert.deepEqual(vm.sizes.crumbs, [{ label: '홈', path: null }, { label: 'Library', path: `${home}/Library` }]);
   assert.equal(vm.sizes.folder, `${home}/Library`);
   assert.deepEqual(vm.sizes.tiles.map((t) => [t.name, t.drill]), [['Caches', false]]);
   // 트리에 없는 경로면 맨 위로
@@ -119,4 +119,12 @@ test('도넛 조각: 홈 밖 = 사용량 − 맞춘 조각 합계라 조각 합�
   const other = d.segments.find((s) => s.key === 'other');
   assert.equal(other.bytes, 130 * GiB);
   assert.ok(Math.abs(d.segments.reduce((s, x) => s + x.fraction, 0) - 150 / 200) < 1e-9);
+});
+
+test('크기: 타일마다 이 폴더 안 비율, 나머지 묶음 표시, 들어가 있으면 위로 갈 곳', () => {
+  const top = buildViewModel(base()).sizes;
+  assert.equal(top.up, undefined);
+  assert.deepEqual(top.tiles.map((t) => [t.name, t.shareText, t.rest]), [['Library', '91%', false], ['Downloads', '9%', false], ['.zshrc', '0%', false]]);
+  const inLib = buildViewModel(base({ treePath: `${home}/Library` })).sizes;
+  assert.deepEqual(inLib.up, { label: '홈', path: null });
 });

@@ -27,7 +27,7 @@ import { APP_VERSION } from '../src/version.js';
 
 test('버전: src/version.js 와 package.json 이 같고, 번들 바닥에 v<버전>이 들어간다', () => {
   const pkg = JSON.parse(readFileSync(`${root}/package.json`, 'utf8'));
-  assert.equal(APP_VERSION, '1.2.0');
+  assert.equal(APP_VERSION, '1.2.1');
   assert.equal(pkg.version, APP_VERSION);
   execFileSync('npm', ['run', 'build'], { cwd: root, stdio: 'pipe' });
   assert.ok(readFileSync(`${root}/dist/index.html`, 'utf8').includes(APP_VERSION));

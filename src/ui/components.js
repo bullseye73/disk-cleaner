@@ -27,13 +27,24 @@ export function svg(tag, attrs = {}, children = []) {
 
 import { chartRange } from './view-model.js';
 import { donutArcs, DONUT } from './donut.js';
-import { squarify } from './treemap.js';
+import { squarify, treemapHeight, tileKey } from './treemap.js';
 import { formatBytes } from '../core/format.js';
 
-const W = 480, H = 110, PAD = { l: 4, r: 30, t: 6, b: 6 };
+export const CHART = { w: 480, h: 110 };
+const H = CHART.h, PAD = { l: 4, r: 30, t: 6, b: 6 };
+
+// host 폭이 바뀔 때마다 draw(폭)를 부른다. 처음에는 fallback 폭으로 한 번 그린다(붙이기 전에는 폭을 모른다).
+// 반올림한 폭이 같으면 다시 그리지 않는다. 트리맵·그래프가 창 폭을 따라가게 하는 데 쓴다.
+export function fitWidth(host, draw, fallback) {
+  let last = 0;
+  const run = (w) => { if (!(w > 0) || w === last) return; last = w; draw(w); };
+  run(fallback);
+  if (typeof ResizeObserver === 'function') new ResizeObserver((e) => run(Math.round(e[0].contentRect.width))).observe(host);
+  return host;
+}
 
 // 사용률 추이 그래프. 세로축은 chartRange로 정하고, 범위 안에 든 90/95% 기준선을 그린다.
-export function buildChart(points, level, label = '최근 24시간 디스크 사용률') {
+export function buildChart(points, level, label = '최근 24시간 디스크 사용률', W = CHART.w) {
   const { lo, hi } = chartRange(points);
   const y = (p) => PAD.t + ((hi - Math.min(hi, Math.max(lo, p))) / (hi - lo)) * (H - PAD.t - PAD.b);
   const root = svg('svg', { viewBox: `0 0 ${W} ${H}`, class: `chart level-${level}`, role: 'img', 'aria-label': label });
@@ -132,28 +143,76 @@ export function fillDiskCard(card, d) {
 }
 
 // ── 트리맵 ──
-const TILE_LABEL_MIN = { w: 54, h: 30 }; // 이보다 작은 타일은 글자를 숨기고 툴팁만(배치 기준 488x200)
-export const TREEMAP = { w: 488, h: 200 };
+const TILE_LABEL_MIN = { w: 54, h: 30 }; // 이보다 작은 타일은 글자를 숨기고 툴팁만
+export const TREEMAP = { w: 488, h: 200 }; // 폭을 재기 전 처음 배치에 쓰는 크기
 
-// 하위가 있는 타일만 눌러 들어간다(› 표시). 위치는 비율(%)로 넣어 폭이 달라도 맞는다.
-export function buildTreemap(tiles, onOpen) {
-  const box = h('ul', { class: 'treemap', 'aria-label': '폴더 크기' });
-  for (const t of squarify(tiles, { x: 0, y: 0, ...TREEMAP })) {
-    const it = t.item;
+// 폴더 크기 탐색기: 타일을 누르면 고르고(아래 줄에 크기·비율·동작), 고른 폴더를 한 번 더 누르면 연다(두 번 누르기와 같다).
+// tiles: view-model 타일. selectedKey: 고른 타일(다시 그려도 유지). onSelect(key|null), onOpen(path), onReveal(path).
+export function buildTreemap(tiles, { selectedKey = null, onSelect, onOpen, onReveal, enter = false } = {}) {
+  const list = h('ul', { class: `treemap${enter ? ' enter' : ''}`, 'aria-label': '폴더 크기' });
+  const detail = h('div', { class: 'tile-detail', 'aria-live': 'polite' });
+  const byKey = new Map(tiles.map((t) => [tileKey(t), t]));
+  let sel = byKey.has(selectedKey) ? selectedKey : null;
+  const items = new Map(); // key → { li, body }
+
+  const open = (t) => { if (t.drill) onOpen?.(t.path); };
+  const choose = (key) => {
+    sel = key;
+    list.classList.toggle('has-sel', sel != null);
+    for (const [k, { li, body }] of items) {
+      li.classList.toggle('sel', k === sel);
+      body.setAttribute('aria-pressed', k === sel ? 'true' : 'false');
+    }
+    fillDetail();
+    onSelect?.(sel);
+  };
+  const fillDetail = () => {
+    const t = sel != null ? byKey.get(sel) : null;
+    if (!t) {
+      detail.replaceChildren(h('span', { class: 'detail-hint', text: '블록을 누르면 크기와 비율이 나옵니다. 폴더는 한 번 더 누르면 열립니다.' }));
+      return;
+    }
+    detail.replaceChildren(
+      h('i', { class: `swatch band-${t.band}` }),
+      h('span', { class: 'detail-name', text: t.name, title: t.name }),
+      h('span', { class: 'detail-num', text: `${t.sizeText}, 이 폴더의 ${t.shareText}` }),
+      h('span', { class: 'detail-actions' }, [
+        t.drill ? h('button', { class: 'ghost small', type: 'button', text: '열기', onClick: () => open(t) }) : null,
+        t.path ? h('button', { class: 'ghost small', type: 'button', text: 'Finder에서 보기', onClick: () => onReveal?.(t.path) }) : null,
+      ]),
+    );
+  };
+
+  // 실제 폭·높이로 배치한다. 위치는 비율(%)이라 높이만 바뀌어도 맞는다.
+  const layout = (w) => {
+    const H = treemapHeight(w);
+    list.style.height = `${H}px`;
+    items.clear();
     const pct = (v, total) => `${((v / total) * 100).toFixed(3)}%`;
-    const style = `left:${pct(t.x, TREEMAP.w)};top:${pct(t.y, TREEMAP.h)};width:${pct(t.w, TREEMAP.w)};height:${pct(t.h, TREEMAP.h)}`;
-    const showText = t.w >= TILE_LABEL_MIN.w && t.h >= TILE_LABEL_MIN.h;
-    const kids = showText ? [
-      h('span', { class: 'tile-name', text: it.drill ? `${it.name} ›` : it.name }),
-      h('span', { class: 'tile-size', text: it.sizeText }),
-    ] : [];
-    // 목록 항목(li)이 자리와 색을 갖고, 안에 내용(들어갈 수 있으면 button)을 둔다.
-    const body = it.drill
-      ? h('button', { class: 'tile-body drill', type: 'button', title: `${it.name} ${it.sizeText}`, 'aria-label': `${it.name} ${it.sizeText} 열기`, onClick: () => onOpen(it.path) }, kids)
-      : h('div', { class: 'tile-body', title: `${it.name} ${it.sizeText}` }, [...kids, showText ? null : h('span', { class: 'sr-only', text: `${it.name} ${it.sizeText}` })]);
-    box.append(h('li', { class: `tile band-${it.band}`, style }, [body]));
-  }
-  return box;
+    list.replaceChildren(...squarify(tiles, { x: 0, y: 0, w, h: H }).map((r) => {
+      const t = r.item;
+      const key = tileKey(t);
+      const showText = r.w >= TILE_LABEL_MIN.w && r.h >= TILE_LABEL_MIN.h;
+      const label = `${t.name} ${t.sizeText}, ${t.shareText}`;
+      const body = h('button', {
+        class: `tile-body${t.drill ? ' drill' : ''}`, type: 'button', title: label,
+        'aria-label': t.drill ? `${label}, 폴더` : label, 'aria-pressed': key === sel ? 'true' : 'false',
+        onClick: () => { if (key === sel) open(t); else choose(key); },
+      }, showText ? [
+        h('span', { class: 'tile-name', text: t.drill ? `${t.name} ›` : t.name }),
+        h('span', { class: 'tile-size', text: t.sizeText }),
+      ] : []);
+      const li = h('li', { class: `tile band-${t.band}${key === sel ? ' sel' : ''}`,
+        style: `left:${pct(r.x, w)};top:${pct(r.y, H)};width:${pct(r.w, w)};height:${pct(r.h, H)}` }, [body]);
+      items.set(key, { li, body });
+      return li;
+    }));
+  };
+
+  list.classList.toggle('has-sel', sel != null);
+  fitWidth(list, layout, TREEMAP.w);
+  fillDetail();
+  return h('div', { class: 'tm' }, [list, detail]);
 }
 
 // 크기 구간 네 칸(색 견본이 트리맵·도넛 범례를 겸한다).

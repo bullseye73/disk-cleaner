@@ -71,6 +71,17 @@ function donutSegments(v, tree) {
   return segs;
 }
 
+// 트리맵 타일. 비율은 보이는 타일 합 기준(면적과 같은 기준)이다.
+function tilesOf(node) {
+  const items = (node?.children ?? []).filter((c) => c.bytes > 0);
+  const sum = items.reduce((s, c) => s + c.bytes, 0);
+  return items.map((c) => ({
+    name: c.name, path: c.path, bytes: c.bytes, sizeText: formatBytes(c.bytes),
+    shareText: `${Math.round((c.bytes / sum) * 100)}%`, rest: Boolean(c.rest),
+    band: bandOf(c.rest ? c.bytes / c.rest : c.bytes).key, drill: !c.rest && c.children.length > 0,
+  }));
+}
+
 function diskView(v, { selected, tree }) {
   return {
     id: v.id, name: v.name, selected, main: Boolean(v.main),
@@ -84,7 +95,7 @@ function diskView(v, { selected, tree }) {
 // 고른 디스크의 크기 분포(트리맵·구간). treePath가 트리에 없으면 맨 위.
 function sizesView(v, rec, { treePath, busy, failed, now, home }) {
   const tree = rec?.tree ?? null;
-  const rootLabel = v.main ? displayPath(normalizePath(home, home), home) : v.name;
+  const rootLabel = v.main ? '홈' : v.name;
   const node = (treePath && findNode(tree, treePath)) || tree;
   const crumbs = [{ label: rootLabel, path: null }];
   if (node && tree && node !== tree) crumbs.push({ label: node.name, path: node.path });
@@ -95,10 +106,8 @@ function sizesView(v, rec, { treePath, busy, failed, now, home }) {
     folder: node?.path ?? (v.main ? normalizePath(home, home) : v.mount),
     status,
     partial: Boolean(rec?.partial),
-    tiles: (node?.children ?? []).filter((c) => c.bytes > 0).map((c) => ({
-      name: c.name, path: c.path, bytes: c.bytes, sizeText: formatBytes(c.bytes),
-      band: bandOf(c.rest ? c.bytes / c.rest : c.bytes).key, drill: !c.rest && c.children.length > 0,
-    })),
+    up: crumbs.length > 1 ? crumbs[crumbs.length - 2] : undefined,
+    tiles: tilesOf(node),
     bands: sizeBands(node).map((b) => ({ key: b.key, label: b.label, countText: `${b.count}개`, sumText: formatBytes(b.bytes) })),
   };
 }

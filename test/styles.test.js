@@ -24,7 +24,7 @@ test('대비: 흰 글자를 얹는 버튼색, 경고·위험 글자, 파스텔 �
 test('트리맵 타일은 목록 항목(li) 안에 버튼을 두고, 버튼에 role=listitem을 붙이지 않는다', async () => {
   const src = (await import('node:fs')).readFileSync(new URL('../src/ui/components.js', import.meta.url), 'utf8');
   const fn = src.slice(src.indexOf('export function buildTreemap'), src.indexOf('// 크기 구간 네 칸'));
-  assert.match(fn, /h\('ul', \{ class: 'treemap'/);
+  assert.match(fn, /h\('ul', \{ class: `treemap/);
   assert.match(fn, /h\('li', \{ class: `tile band-/);
   assert.doesNotMatch(fn, /role: 'listitem'/);
 });

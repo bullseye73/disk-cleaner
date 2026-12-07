@@ -51,3 +51,9 @@ export function squarify(items, { x, y, w, h }) {
   }
   return out;
 }
+
+// 트리맵 높이는 폭을 따라간다(넓은 창에서 타일이 납작해지지 않게). 200~340px.
+export const treemapHeight = (w) => Math.round(Math.min(340, Math.max(200, w * 0.42)));
+
+// 타일을 가리키는 키: 경로, 경로가 없는 나머지 묶음은 이름.
+export const tileKey = (t) => t.path ?? `rest:${t.name}`;
