@@ -41,3 +41,44 @@ export function parseDu(stdout) {
   }
   return entries;
 }
+
+// df -kPl 출력의 모든 데이터 줄. -P 는 한 줄 6열(Filesystem 1024-blocks Used Available Capacity Mounted on)을 보장한다.
+// 장치 이름(예: "map auto_home")과 마운트 경로에 공백이 있을 수 있어 숫자 네 열을 기준으로 나눈다. 맞지 않는 줄은 버린다.
+const DF_ROW = /^(.+?)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)%\s+(\/.*)$/;
+
+export function parseDfAll(stdout) {
+  const rows = [];
+  for (const raw of String(stdout ?? '').split('\n').slice(1)) {
+    const m = DF_ROW.exec(raw.replace(/\r$/, '').trim());
+    if (!m) continue;
+    rows.push({
+      device: m[1],
+      mount: m[6],
+      totalBytes: Number(m[2]) * KIB,
+      usedBytes: Number(m[3]) * KIB,
+      availBytes: Number(m[4]) * KIB,
+      percent: Number(m[5]),
+    });
+  }
+  return rows;
+}
+
+const XML_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+const unescapeXml = (s) => s.replace(/&(amp|lt|gt|quot|apos);/g, (_, k) => XML_ENTITIES[k]);
+
+// plist에서 <key>K</key> 바로 뒤 <string> 값. 없거나 비어 있으면 null.
+const plistString = (xml, key) => {
+  const m = new RegExp(`<key>${key}</key>\\s*<string>([^<]*)</string>`).exec(xml);
+  return m && m[1] !== '' ? unescapeXml(m[1]) : null;
+};
+
+// diskutil info -plist <mount> 출력에서 디스크 판별에 쓰는 값만 읽는다.
+export function parseDiskutilInfo(xml) {
+  const s = String(xml ?? '');
+  return {
+    busProtocol: plistString(s, 'BusProtocol'),
+    deviceIdentifier: plistString(s, 'DeviceIdentifier'),
+    volumeName: plistString(s, 'VolumeName'),
+    volumeUUID: plistString(s, 'VolumeUUID'),
+  };
+}
