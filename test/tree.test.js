@@ -78,3 +78,14 @@ test('findNode: 경로로 하위 노드, 없으면 null', () => {
   assert.equal(findNode(t, `${R}/zz`), null);
   assert.equal(findNode(null, R), null);
 });
+
+test('buildTree: NFD 한글 루트도 나누고 이름은 NFC로', () => {
+  const R = '/Volumes/백업'.normalize('NFD');
+  const photo = '사진'.normalize('NFD');
+  const t = buildTree([{ path: `${R}/${photo}/2024`, bytes: 3 }, { path: `${R}/${photo}`, bytes: 5 }, { path: R, bytes: 9 }], R);
+  assert.equal(t.name, '백업');
+  assert.equal(t.bytes, 9);
+  assert.deepEqual(t.children.map((c) => [c.name, c.bytes]), [['사진', 5]]);
+  assert.deepEqual(t.children[0].children.map((c) => [c.name, c.bytes]), [['2024', 3]]);
+  assert.equal(findNode(t, `${R}/${photo}`).name, '사진');
+});

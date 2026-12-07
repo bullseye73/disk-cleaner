@@ -47,10 +47,12 @@ export function buildTree(entries, root, { top = TREE_TOP } = {}) {
   const rk = keyOf(r);
   const prefix = rk === '/' ? '/' : `${rk}/`;
   let rootBytes = null;
-  const level1 = new Map(); // 이름 → { name, path, bytes|null, kids: Map }
-  const ensure = (name) => {
-    if (!level1.has(name)) level1.set(name, { name, path: `${r === '/' ? '' : r}/${name}`, bytes: null, kids: new Map() });
-    return level1.get(name);
+  const level1 = new Map(); // NFC 이름 → { name, path, bytes|null, kids: Map }
+  const ensure = (name, path) => {
+    if (!level1.has(name)) level1.set(name, { name, path: path ?? `${r === '/' ? '' : r}/${name}`, bytes: null, kids: new Map() });
+    const n = level1.get(name);
+    if (path) n.path = path; // 폴더 줄이 있으면 du가 준 원래 경로를 쓴다(Finder에서 보기용)
+    return n;
   };
   for (const { path, bytes } of entries ?? []) {
     if (!Number.isFinite(bytes)) continue;
@@ -58,11 +60,12 @@ export function buildTree(entries, root, { top = TREE_TOP } = {}) {
     const k = keyOf(p);
     if (k === rk) { rootBytes = bytes; continue; }
     if (!k.startsWith(prefix)) continue;
-    const segs = p.slice(prefix.length).split('/');
-    if (segs.length === 1) ensure(segs[0]).bytes = bytes;
+    // 나누기는 정규화한 키에서 한다(NFD 경로는 원래 문자열과 길이가 다르다). 이름은 NFC.
+    const segs = k.slice(prefix.length).split('/');
+    if (segs.length === 1) ensure(segs[0], p).bytes = bytes;
     else if (segs.length === 2) {
       const parent = ensure(segs[0]);
-      parent.kids.set(segs[1], { name: segs[1], path: `${parent.path}/${segs[1]}`, bytes, children: [] });
+      parent.kids.set(segs[1], { name: segs[1], path: p, bytes, children: [] });
     }
   }
   const children = [...level1.values()].map((n) => {
@@ -71,7 +74,7 @@ export function buildTree(entries, root, { top = TREE_TOP } = {}) {
     return { name: n.name, path: n.path, bytes, children: limit(kids, top) };
   });
   const bytes = rootBytes ?? children.reduce((s, c) => s + c.bytes, 0);
-  return { name: baseName(r), path: r, bytes, children: limit(children, top) };
+  return { name: baseName(rk), path: r, bytes, children: limit(children, top) };
 }
 
 // 노드 바로 아래 항목의 크기 구간 요약(나머지 덩어리는 담아 둔 구간 값을 쓴다).
