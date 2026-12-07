@@ -64,7 +64,9 @@ function donutSegments(v, tree) {
     const band = bandOf(c.rest ? c.bytes / c.rest : c.bytes); // 나머지 덩어리는 평균 크기의 구간 색
     segs.push({ key: band.key, label: c.name, bytes: c.bytes, fraction: (c.bytes * fit) / cap });
   }
-  const other = v.usedBytes - Math.min(v.usedBytes, tree.bytes);
+  // 홈(트리) 몫 = 맞춘 조각 합과 트리 합계(사용량까지) 중 큰 값. 나머지가 홈 밖이라 조각 합은 사용량을 넘지 않는다.
+  const fitted = sum * fit;
+  const other = Math.max(0, v.usedBytes - Math.max(fitted, Math.min(v.usedBytes, tree.bytes)));
   if (other > 0) segs.push({ key: 'other', label: v.main ? '홈 밖' : '기타', bytes: other, fraction: other / cap });
   return segs;
 }

@@ -112,3 +112,11 @@ test('volumes가 없으면 usage로 주 디스크 한 개를 만든다(예전 �
   assert.deepEqual(vm.disks.map((d) => d.name), ['Macintosh HD']);
   assert.deepEqual(buildViewModel(base({ volumes: undefined, usage: null })).disks, []);
 });
+
+test('도넛 조각: 홈 밖 = 사용량 − 맞춘 조각 합계라 조각 합이 사용량을 넘지 않는다', () => {
+  const odd = { name: 'u', path: home, bytes: 5 * GiB, children: [{ name: 'a', path: `${home}/a`, bytes: 20 * GiB, children: [] }] };
+  const [d] = buildViewModel(base({ trees: { main: { t: NOW, root: home, partial: true, tree: odd } } })).disks;
+  const other = d.segments.find((s) => s.key === 'other');
+  assert.equal(other.bytes, 130 * GiB);
+  assert.ok(Math.abs(d.segments.reduce((s, x) => s + x.fraction, 0) - 150 / 200) < 1e-9);
+});
