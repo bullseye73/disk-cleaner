@@ -121,8 +121,9 @@ export function buildDonut(d) {
 }
 
 // 디스크 한 장(누르면 고른다). 내용은 fillDiskCard가 채워 updateLive 때 제자리에서 바꾼다.
-export function diskCard(d, onSelect) {
-  const card = h('button', { class: 'disk', type: 'button', 'data-id': d.id, onClick: () => onSelect?.(d.id) }, [
+// toggle: false 면 고르기 버튼(aria-pressed)이 아니라 여는 버튼(팝오버에서 전체 보기로).
+export function diskCard(d, onSelect, { toggle = true } = {}) {
+  const card = h('button', { class: 'disk', type: 'button', 'data-id': d.id, 'data-toggle': toggle ? 'on' : 'off', onClick: () => onSelect?.(d.id) }, [
     h('span', { class: 'ring' }),
     h('span', { class: 'disk-name' }),
     h('span', { class: 'disk-cap' }),
@@ -134,8 +135,9 @@ export function diskCard(d, onSelect) {
 
 export function fillDiskCard(card, d) {
   card.className = `disk${d.selected ? ' on' : ''}`;
-  card.setAttribute('aria-pressed', d.selected ? 'true' : 'false');
-  card.setAttribute('aria-label', `${d.name} 사용률 ${d.percentText}, ${d.capacityText}, ${d.busText}`);
+  const toggle = card.dataset.toggle !== 'off';
+  if (toggle) card.setAttribute('aria-pressed', d.selected ? 'true' : 'false');
+  card.setAttribute('aria-label', `${d.name} 사용률 ${d.percentText}, ${d.capacityText}, ${d.busText}${toggle ? '' : ', 전체 보기에서 열기'}`);
   card.querySelector('.ring').replaceChildren(buildDonut(d));
   card.querySelector('.disk-name').textContent = d.name;
   card.querySelector('.disk-cap').textContent = d.capacityText;

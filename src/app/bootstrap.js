@@ -119,14 +119,14 @@ function createView(root, notice, setNotice, { getMode, popover }) {
   return {
     full(vm, handlers) {
       last = vm;
-      if (getMode() === 'popover') renderPopover(root, vm, popover);
+      if (getMode() === 'popover') { renderPopover(root, vm, popover); popover.onLayout?.(vm.disks?.length ?? 1); }
       else {
         render(root, vm, handlers);
         if (notice) root.querySelector('[data-region="header"]')?.after(notice);
       }
       applyBusy();
     },
-    live: (vm) => { last = vm; updateLive(root, vm); },
+    live: (vm) => { last = vm; updateLive(root, vm); if (getMode() === 'popover') popover.onLayout?.(vm.disks?.length ?? 1); },
     busy(on) { busy = on; applyBusy(); },
     notice: (text) => setNotice?.(text),
     diskCount: () => last?.disks?.length ?? 1,
@@ -159,38 +159,64 @@ export async function boot(root, { defaultRules }) {
   let view = null;
 
   // ── 창 모드: 전체 화면과 메뉴바 팝오버(작은 창을 메뉴 막대 오른쪽 아래에 붙여 연다). ──
-  const win = { mode: 'full', popoverShown: false, blurHiddenAt: null, fullBounds: null };
-  const hideWindow = () => { win.popoverShown = false; return attempt('window.hide', () => desktop.window.hide()); };
+  // seq: 창 전환 세대. 전환 중에 다른 전환(숨기기·다시 열기)이 끼면 앞의 전환은 결과를 남기지 않는다.
+  const win = { mode: 'full', popoverShown: false, blurHiddenAt: null, fullBounds: null, seq: 0, popoverDisks: 0 };
+  const hideWindow = () => { win.seq += 1; win.popoverShown = false; return attempt('window.hide', () => desktop.window.hide()); };
+  const placePopover = (n) => desktop.window.place({ anchor: 'top_right', margin: 8, ...popoverSize(n) });
+  const restoreFull = async () => {
+    if (win.fullBounds) await attempt('window.setBounds', () => desktop.window.setBounds(win.fullBounds));
+    else await attempt('window.place', () => desktop.window.place({ anchor: 'center', ...FULL_SIZE }));
+  };
   const showPopover = async () => {
+    const seq = ++win.seq;
     // 전체 화면이 떠 있었으면 그 자리·크기를 기억했다가 "전체 보기" 때 돌려준다.
     if (win.mode === 'full' && document.visibilityState === 'visible') {
       try { win.fullBounds = await desktop.window.getBounds(); } catch (e) { warn('window.getBounds')(e); }
     }
-    win.mode = 'popover';
-    monitor?.redraw();
     await attempt('window.show', () => desktop.window.show());
-    await attempt('window.place', () => desktop.window.place({ anchor: 'top_right', margin: 8, ...popoverSize(view?.diskCount() ?? 1) }));
-    win.popoverShown = true;
-  };
-  const showFull = async () => {
-    win.mode = 'full';
-    win.popoverShown = false;
+    const n = view?.diskCount() ?? 1;
+    try {
+      await placePopover(n); // 크기를 먼저 바꾸고 그린다(큰 창에 팝오버가 잠깐 보이지 않게)
+    } catch (e) {
+      warn('window.place')(e);
+      if (seq === win.seq) await showFull(); // 작게 만들 수 없으면 전체 화면으로
+      return;
+    }
+    if (seq !== win.seq) return; // 그사이 닫혔거나 다른 전환이 시작됐다
+    Object.assign(win, { mode: 'popover', popoverShown: true, popoverDisks: n });
     monitor?.redraw();
-    await attempt('window.show', () => desktop.window.show());
-    if (win.fullBounds) await attempt('window.setBounds', () => desktop.window.setBounds(win.fullBounds));
-    else await attempt('window.place', () => desktop.window.place({ anchor: 'center', ...FULL_SIZE }));
     monitor?.onWindowOpen().catch(warn('창 열기 스캔'));
+  };
+  async function showFull() {
+    const seq = ++win.seq;
+    win.popoverShown = false;
+    await attempt('window.show', () => desktop.window.show());
+    await restoreFull();
+    if (seq !== win.seq) return;
+    win.mode = 'full';
+    monitor?.redraw();
+    monitor?.onWindowOpen().catch(warn('창 열기 스캔'));
+  }
+  // 팝오버가 열린 채 디스크 수가 바뀌면(USB를 꽂거나 뺌) 크기를 다시 맞춘다.
+  const fitPopover = (n) => {
+    if (win.mode !== 'popover' || !win.popoverShown || n === win.popoverDisks) return;
+    win.popoverDisks = n;
+    attempt('window.place', () => placePopover(n));
   };
   const onTrayClick = () => {
     const action = trayClickAction({ mode: win.mode, visible: win.popoverShown, blurHiddenAt: win.blurHiddenAt, now: Date.now() });
+    win.blurHiddenAt = null; // 한 번 쓰면 지운다
     if (action === 'hide') hideWindow();
     else if (action === 'popover') showPopover().catch(warn('팝오버'));
   };
-  // 팝오버는 다른 곳을 누르면 닫힌다(메뉴처럼). 트레이를 눌러 닫힌 경우는 trayClickAction이 다시 열지 않게 거른다.
+  // 팝오버는 다른 곳을 누르거나 Esc를 누르면 닫힌다(메뉴처럼). 트레이를 눌러 닫힌 경우는 trayClickAction이 다시 열지 않게 거른다.
   window.addEventListener('blur', () => {
     if (win.mode !== 'popover' || !win.popoverShown) return;
     win.blurHiddenAt = Date.now();
     hideWindow();
+  });
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && win.mode === 'popover' && win.popoverShown) hideWindow();
   });
 
   // dedupe는 성공한 호출만 기억하므로 실패한 tray.set·setBadge는 다음 갱신 때 다시 시도된다.
@@ -207,6 +233,8 @@ export async function boot(root, { defaultRules }) {
   // 창이 남아 있으면(닫기가 막힌 경우) 창을 보이고 Cmd+Q 안내와 다시 시작 버튼을 띄운다.
   const quit = async () => {
     monitor?.stop();
+    win.seq += 1;
+    const wasPopover = win.mode === 'popover';
     Object.assign(win, { mode: 'full', popoverShown: false }); // 다시 시작하면 전체 화면으로
     await attempt('tray.remove', () => desktop.tray.remove());
     setTray.reset();
@@ -214,7 +242,7 @@ export async function boot(root, { defaultRules }) {
     setBadge.reset();
     try { window.close(); } catch (e) { warn('window.close')(e); }
     setTimeout(() => {
-      attempt('window.show', () => desktop.window.show());
+      attempt('window.show', () => desktop.window.show()).then(() => (wasPopover ? restoreFull() : null));
       gate(root, { title: '모니터링을 멈췄습니다', lines: ['Cmd+Q로 앱을 완전히 종료하세요.'],
         buttons: [{ label: '다시 시작', primary: true, onClick: () => monitor.resume().catch(warn('다시 시작')) }] });
     }, 500);
@@ -233,6 +261,7 @@ export async function boot(root, { defaultRules }) {
         onOpenDisk: (id) => { monitor.handlers.onSelectVolume(id); showFull().catch(warn('전체 보기')); },
         onRescan: () => monitor.handlers.onRescan().catch(warn('다시 스캔')),
         onQuit: () => quit(),
+        onLayout: (n) => fitPopover(n),
       },
     })),
     trash: (candidates, opts) => trashSelected(candidates, { shell: desktop.shell, fs: desktop.fs, ...opts }),

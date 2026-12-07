@@ -2,7 +2,7 @@
 // 디스크 카드는 전체 화면과 같은 diskCard를 써서 updateLive(df 갱신)가 그대로 적용된다.
 import { h, diskCard } from './components.js';
 
-// handlers: onOpenFull(), onOpenDisk(id), onRescan(), onQuit()
+// handlers: onOpenFull(), onOpenDisk(id), onRescan(), onQuit(), onLayout(디스크 수)
 export function renderPopover(root, vm, handlers) {
   const header = h('header', { class: 'top pop-top', 'data-region': 'header' }, [
     h('span', { class: 'app-name', text: 'Disk Cleaner' }),
@@ -11,12 +11,12 @@ export function renderPopover(root, vm, handlers) {
 
   const disks = h('section', { class: 'disks pop-disks', 'aria-label': '디스크' },
     (vm.disks ?? []).length
-      ? vm.disks.map((d) => diskCard(d, (id) => handlers.onOpenDisk?.(id)))
+      ? vm.disks.map((d) => diskCard(d, (id) => handlers.onOpenDisk?.(id), { toggle: false }))
       : [h('p', { class: 'muted-note', text: vm.usageError ?? '사용률 측정 중' })]);
 
   const row = (label, value, extra) => h('div', { class: 'pop-row' }, [
     h('dt', { text: label }),
-    h('dd', {}, [h('span', { class: 'pop-val', text: value }), extra ? h('span', { class: 'pop-extra', text: extra }) : null]),
+    h('dd', {}, [h('span', { class: 'pop-val', text: value }), extra ? h('span', { class: 'pop-extra', text: extra, title: extra }) : null]),
   ]);
   const sum = vm.summary ?? {};
   const facts = h('dl', { class: 'pop-sum' }, [
