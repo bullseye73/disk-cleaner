@@ -22,3 +22,13 @@ test('npm run build가 매니페스트를 담은 단일 HTML을 만든다', () =
   assert.ok(!html.includes('fs.rm('), 'fs.rm( 금지');
   assert.ok(!html.includes('.rmdir('), '.rmdir( 금지');
 });
+
+import { APP_VERSION } from '../src/version.js';
+
+test('버전: src/version.js 와 package.json 이 같고, 번들 바닥에 v<버전>이 들어간다', () => {
+  const pkg = JSON.parse(readFileSync(`${root}/package.json`, 'utf8'));
+  assert.equal(APP_VERSION, '1.2.0');
+  assert.equal(pkg.version, APP_VERSION);
+  execFileSync('npm', ['run', 'build'], { cwd: root, stdio: 'pipe' });
+  assert.ok(readFileSync(`${root}/dist/index.html`, 'utf8').includes(APP_VERSION));
+});

@@ -26,14 +26,17 @@ export function svg(tag, attrs = {}, children = []) {
 }
 
 import { chartRange } from './view-model.js';
+import { donutArcs } from './donut.js';
+import { squarify } from './treemap.js';
+import { formatBytes } from '../core/format.js';
 
 const W = 480, H = 110, PAD = { l: 4, r: 30, t: 6, b: 6 };
 
 // 사용률 추이 그래프. 세로축은 chartRange로 정하고, 범위 안에 든 90/95% 기준선을 그린다.
-export function buildChart(points, level) {
+export function buildChart(points, level, label = '최근 24시간 디스크 사용률') {
   const { lo, hi } = chartRange(points);
   const y = (p) => PAD.t + ((hi - Math.min(hi, Math.max(lo, p))) / (hi - lo)) * (H - PAD.t - PAD.b);
-  const root = svg('svg', { viewBox: `0 0 ${W} ${H}`, class: `chart level-${level}`, role: 'img', 'aria-label': '최근 24시간 디스크 사용률' });
+  const root = svg('svg', { viewBox: `0 0 ${W} ${H}`, class: `chart level-${level}`, role: 'img', 'aria-label': label });
   for (const [v, cls] of [[90, 'warn'], [95, 'danger']].filter(([v]) => v >= lo && v <= hi)) {
     root.append(svg('line', { x1: PAD.l, x2: W - PAD.r, y1: y(v), y2: y(v), class: `guide ${cls}` }));
     root.append(svg('text', { x: W - PAD.r + 4, y: y(v) + 3, class: `guide-label ${cls}`, text: `${v}%` }));
@@ -90,4 +93,74 @@ export function exclusionItem(e, onRemove) {
     h('span', { class: 'ex-path', text: e.display }),
     e.locked ? null : h('button', { class: 'icon-btn', text: '삭제', 'aria-label': `${e.display} 예외 삭제`, onClick: () => onRemove(e.path) }),
   ]);
+}
+
+// ── 디스크 도넛 ──
+const DONUT = { size: 112, r: 54, thickness: 13 };
+
+// 고리: 옅은 트랙(빈 공간) 위에 사용 조각(크기 구간 색, 홈 밖은 회색). 가운데 사용률.
+export function buildDonut(d) {
+  const c = DONUT.size / 2;
+  const root = svg('svg', { viewBox: `0 0 ${DONUT.size} ${DONUT.size}`, class: 'donut', 'aria-hidden': 'true' });
+  root.append(svg('circle', { cx: c, cy: c, r: DONUT.r - DONUT.thickness / 2, class: 'track', 'stroke-width': DONUT.thickness }));
+  for (const a of donutArcs(d.segments, { cx: c, cy: c, r: DONUT.r, thickness: DONUT.thickness })) {
+    root.append(svg('path', { d: a.d, class: `arc band-${a.key}` }, [svg('title', { text: `${a.label} ${formatBytes(a.bytes)}` })]));
+  }
+  root.append(svg('text', { x: c, y: c + 7, 'text-anchor': 'middle', class: `pct level-${d.level}`, text: d.percentText }));
+  return root;
+}
+
+// 디스크 한 장(누르면 고른다). 내용은 fillDiskCard가 채워 updateLive 때 제자리에서 바꾼다.
+export function diskCard(d, onSelect) {
+  const card = h('button', { class: 'disk', type: 'button', 'data-id': d.id, onClick: () => onSelect?.(d.id) }, [
+    h('span', { class: 'ring' }),
+    h('span', { class: 'disk-name' }),
+    h('span', { class: 'disk-cap' }),
+    h('span', { class: 'disk-bus' }),
+  ]);
+  return fillDiskCard(card, d);
+}
+
+export function fillDiskCard(card, d) {
+  card.className = `disk${d.selected ? ' on' : ''}`;
+  card.setAttribute('aria-pressed', d.selected ? 'true' : 'false');
+  card.setAttribute('aria-label', `${d.name} 사용률 ${d.percentText}, ${d.capacityText}, ${d.busText}`);
+  card.querySelector('.ring').replaceChildren(buildDonut(d));
+  card.querySelector('.disk-name').textContent = d.name;
+  card.querySelector('.disk-cap').textContent = d.capacityText;
+  card.querySelector('.disk-bus').textContent = d.busText;
+  return card;
+}
+
+// ── 트리맵 ──
+const TILE_LABEL_MIN = { w: 54, h: 30 }; // 이보다 작은 타일은 글자를 숨기고 툴팁만(배치 기준 488x200)
+export const TREEMAP = { w: 488, h: 200 };
+
+// 하위가 있는 타일만 눌러 들어간다(› 표시). 위치는 비율(%)로 넣어 폭이 달라도 맞는다.
+export function buildTreemap(tiles, onOpen) {
+  const box = h('div', { class: 'treemap', role: 'list' });
+  for (const t of squarify(tiles, { x: 0, y: 0, ...TREEMAP })) {
+    const it = t.item;
+    const pct = (v, total) => `${((v / total) * 100).toFixed(3)}%`;
+    const style = `left:${pct(t.x, TREEMAP.w)};top:${pct(t.y, TREEMAP.h)};width:${pct(t.w, TREEMAP.w)};height:${pct(t.h, TREEMAP.h)}`;
+    const showText = t.w >= TILE_LABEL_MIN.w && t.h >= TILE_LABEL_MIN.h;
+    const kids = showText ? [
+      h('span', { class: 'tile-name', text: it.drill ? `${it.name} ›` : it.name }),
+      h('span', { class: 'tile-size', text: it.sizeText }),
+    ] : [];
+    const props = { class: `tile band-${it.band}${it.drill ? ' drill' : ''}`, style, title: `${it.name} ${it.sizeText}`, role: 'listitem' };
+    box.append(it.drill
+      ? h('button', { ...props, type: 'button', 'aria-label': `${it.name} ${it.sizeText} 열기`, onClick: () => onOpen(it.path) }, kids)
+      : h('div', props, kids));
+  }
+  return box;
+}
+
+// 크기 구간 네 칸(색 견본이 트리맵·도넛 범례를 겸한다).
+export function bandsRow(bands) {
+  return h('ul', { class: 'bands' }, bands.map((b) => h('li', { class: 'band' }, [
+    h('span', { class: 'band-label' }, [h('i', { class: `swatch band-${b.key}` }), h('span', { text: b.label })]),
+    h('span', { class: 'band-count', text: b.countText }),
+    h('span', { class: 'band-sum', text: `합계 ${b.sumText}` }),
+  ])));
 }

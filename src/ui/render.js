@@ -1,4 +1,5 @@
-import { h, buildChart, candidateRow, exclusionItem, closeAllMenus } from './components.js';
+import { h, buildChart, candidateRow, exclusionItem, closeAllMenus, diskCard, fillDiskCard, buildTreemap, bandsRow } from './components.js';
+import { APP_VERSION } from '../version.js';
 
 // 화면 상태(펼침)는 DOM이 아니라 이 모듈 안에 둬서 다시 그려도 유지한다.
 const ui = { exOpen: false, draft: '' };
@@ -6,21 +7,21 @@ const ui = { exOpen: false, draft: '' };
 const latest = { vm: null, handlers: null };
 let outsideClickBound = false;
 
-const meterWidth = (vm) => parseInt(vm.header.percentText, 10) || 0;
-
-// df 갱신용: 헤더 수치와 그래프만 제자리에서 바꾼다. 목록·선택·예외 입력(포커스)은 건드리지 않는다.
+// df 갱신용: 디스크 도넛·문구와 그래프만 제자리에서 바꾼다. 목록·선택·예외 입력(포커스)은 건드리지 않는다.
 export function updateLive(root, vm) {
   latest.vm = vm;
-  const head = root.querySelector('[data-region="header"]');
-  if (head) {
-    head.className = `head level-${vm.header.level}`;
-    head.querySelector('.big').textContent = vm.header.percentText;
-    head.querySelector('.free').textContent = vm.header.freeText;
-    head.querySelector('.meter i').style.width = `${meterWidth(vm)}%`;
+  const err = root.querySelector('[data-region="header"] .usage-error');
+  if (err) { err.textContent = vm.usageError ?? ''; err.hidden = !vm.usageError; }
+  for (const d of vm.disks ?? []) {
+    const card = root.querySelector(`.disk[data-id="${CSS.escape(d.id)}"]`);
+    if (card) fillDiskCard(card, d);
   }
-  const chart = root.querySelector('[data-region="chart"]');
-  if (chart) chart.replaceChildren(buildChart(vm.chart.points, vm.header.level));
+  const chart = root.querySelector('[data-region="chart"] .chart-box');
+  if (chart) chart.replaceChildren(buildChart(vm.chart.points, vm.chart.level ?? vm.header.level, chartLabel(vm)));
 }
+
+const selectedDisk = (vm) => (vm.disks ?? []).find((d) => d.selected) ?? null;
+const chartLabel = (vm) => `${selectedDisk(vm)?.name ?? '디스크'} 24시간 사용률`;
 
 export function render(root, vm, handlers) {
   latest.vm = vm; latest.handlers = handlers;
@@ -38,15 +39,42 @@ export function render(root, vm, handlers) {
     h('ul', { class: 'rows' }, rows.map((c) => candidateRow(c, rowCtx()))),
   ]);
 
-  const header = h('header', { class: `head level-${vm.header.level}`, 'data-region': 'header' }, [
-    h('div', { class: 'big', text: vm.header.percentText }),
-    h('div', { class: 'meta' }, [h('span', { class: 'title', text: '디스크 사용률' }), h('span', { class: 'free', text: vm.header.freeText })]),
+  // 얇은 상단 줄: 앱 이름, 다시 스캔, 종료(왼쪽은 창 신호등 자리).
+  const header = h('header', { class: 'top', 'data-region': 'header' }, [
+    h('span', { class: 'app-name', text: 'Disk Cleaner' }),
+    h('span', { class: 'usage-error', role: 'alert', text: vm.usageError ?? '', hidden: !vm.usageError }),
     h('div', { class: 'head-actions' }, [
       h('button', { class: 'ghost rescan', text: '다시 스캔', onClick: () => handlers.onRescan() }),
       h('button', { class: 'ghost quit', text: '종료', title: '감시를 멈추고 앱을 닫습니다', onClick: () => handlers.onQuit?.() }),
     ]),
-    h('div', { class: 'meter', role: 'presentation' }, [h('i', { style: `width:${meterWidth(vm)}%` })]),
   ]);
+
+  const disks = h('section', { class: 'disks', 'data-region': 'disks', 'aria-label': '디스크' },
+    (vm.disks ?? []).length
+      ? vm.disks.map((d) => diskCard(d, handlers.onSelectVolume))
+      : [h('p', { class: 'muted-note', text: vm.usageError ?? '사용률 측정 중' })]);
+
+  const chart = h('section', { class: 'chart-wrap', 'data-region': 'chart' }, [
+    h('h2', { text: chartLabel(vm) }),
+    h('div', { class: 'chart-box' }, [buildChart(vm.chart.points, vm.chart.level ?? vm.header.level, chartLabel(vm))]),
+  ]);
+
+  const sz = vm.sizes;
+  const sizes = sz ? h('section', { class: 'sizes', 'data-region': 'sizes' }, [
+    h('h2', { text: sz.title }),
+    h('div', { class: 'size-bar' }, [
+      h('nav', { class: 'crumbs', 'aria-label': '폴더 경로' }, sz.crumbs.map((c, i) => (i === sz.crumbs.length - 1
+        ? h('span', { class: 'crumb here', text: c.label, 'aria-current': 'location' })
+        : h('button', { class: 'crumb', type: 'button', text: c.label, onClick: () => handlers.onOpenFolder?.(c.path) })))),
+      h('span', { class: 'size-status', text: sz.status }),
+      sz.partial ? h('span', { class: 'tag', text: '일부만 측정' }) : null,
+      h('button', { class: 'ghost small', type: 'button', text: 'Finder에서 보기', onClick: () => handlers.onReveal(sz.folder) }),
+    ]),
+    sz.tiles.length
+      ? buildTreemap(sz.tiles, (path) => handlers.onOpenFolder?.(path))
+      : h('div', { class: 'treemap empty' }, [h('span', { text: sz.status })]),
+    bandsRow(sz.bands),
+  ]) : null;
 
   const input = h('input', { type: 'text', class: 'path-input', placeholder: '~/폴더 경로', value: ui.draft, 'aria-label': '예외로 추가할 경로',
     onInput: (e) => { ui.draft = e.target.value; },
@@ -71,20 +99,23 @@ export function render(root, vm, handlers) {
     vm.minSize.hiddenText ? h('span', { class: 'hidden-note', text: vm.minSize.hiddenText }) : null,
   ]);
 
+  // 정리(휴지통)는 주 디스크를 골랐을 때만. 휴지통 버튼은 목록 아래에 붙어 따라온다.
+  const cleanup = vm.showCleanup === false ? null : h('section', { class: 'cleanup', 'aria-label': '정리' }, [
+    minSize,
+    section('추천 정리', vm.recommended, '지워도 다시 만들어집니다.'),
+    section('확인 필요', vm.review, '직접 확인한 뒤 선택하세요.'),
+    empty,
+    vm.resultText ? h('pre', { class: 'result', text: vm.resultText }) : null,
+    h('div', { class: 'trash-bar' }, [
+      h('button', { class: 'primary', text: vm.buttonLabel, disabled: vm.buttonDisabled, onClick: () => handlers.onTrash() }),
+    ]),
+    exclusions,
+  ]);
+
   root.replaceChildren(
     header,
-    h('div', { class: 'chart-wrap', 'data-region': 'chart' }, [buildChart(vm.chart.points, vm.header.level)]),
-    h('main', { class: 'scroll' }, [
-      minSize,
-      section('추천 정리', vm.recommended, '지워도 다시 만들어집니다.'),
-      section('확인 필요', vm.review, '직접 확인한 뒤 선택하세요.'),
-      empty,
-      vm.resultText ? h('pre', { class: 'result', text: vm.resultText }) : null,
-    ]),
-    h('footer', {}, [
-      h('button', { class: 'primary', text: vm.buttonLabel, disabled: vm.buttonDisabled, onClick: () => handlers.onTrash() }),
-      exclusions,
-    ]),
+    h('main', { class: 'scroll' }, [disks, chart, sizes, cleanup]),
+    h('footer', { class: 'foot' }, [h('span', { class: 'version', text: `v${APP_VERSION}` })]),
   );
   root.querySelector('.scroll').scrollTop = prevScroll;
 }
