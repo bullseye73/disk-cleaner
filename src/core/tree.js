@@ -106,3 +106,24 @@ export function findNode(tree, path) {
   };
   return walk(tree);
 }
+
+const TREE_KEEP_MS = 30 * 86400e3;
+
+// trees.json 정리: 지금 있는 디스크는 seen(마지막으로 본 시각)을 갱신하고,
+// 측정·마지막으로 본 시각이 모두 maxAgeMs보다 오래된 디스크의 트리는 뺀다. → { trees, changed }
+export function pruneTrees(trees, presentIds, now, maxAgeMs = TREE_KEEP_MS) {
+  const present = new Set(presentIds);
+  const out = {};
+  let changed = false;
+  for (const [id, rec] of Object.entries(trees ?? {})) {
+    if (present.has(id)) {
+      if (rec.seen !== now) changed = true;
+      out[id] = { ...rec, seen: now };
+    } else if (now - Math.max(rec.t ?? 0, rec.seen ?? 0) <= maxAgeMs) {
+      out[id] = rec;
+    } else {
+      changed = true;
+    }
+  }
+  return { trees: out, changed };
+}

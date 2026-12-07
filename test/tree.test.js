@@ -89,3 +89,20 @@ test('buildTree: NFD 한글 루트도 나누고 이름은 NFC로', () => {
   assert.deepEqual(t.children[0].children.map((c) => [c.name, c.bytes]), [['2024', 3]]);
   assert.equal(findNode(t, `${R}/${photo}`).name, '사진');
 });
+
+import { pruneTrees } from '../src/core/tree.js';
+test('pruneTrees: 지금 있는 디스크는 seen을 갱신하고, 30일 넘게 보이지 않은 디스크의 트리는 뺀다', () => {
+  const DAY = 86400e3, now = 100 * DAY;
+  const tr = { name: 'x', path: '/x', bytes: 1, children: [] };
+  const trees = {
+    main: { t: now - 40 * DAY, root: '/h', partial: false, tree: tr },
+    old: { t: now - 40 * DAY, root: '/Volumes/o', partial: false, tree: tr },
+    seenRecently: { t: now - 40 * DAY, seen: now - 10 * DAY, root: '/Volumes/s', partial: false, tree: tr },
+    fresh: { t: now - 5 * DAY, root: '/Volumes/f', partial: false, tree: tr },
+  };
+  const r = pruneTrees(trees, ['main'], now);
+  assert.deepEqual(Object.keys(r.trees).sort(), ['fresh', 'main', 'seenRecently']);
+  assert.equal(r.trees.main.seen, now);
+  assert.equal(r.changed, true);
+  assert.equal(pruneTrees(r.trees, ['main'], now).changed, false);
+});

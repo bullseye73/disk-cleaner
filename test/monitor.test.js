@@ -560,3 +560,15 @@ test('USB 디스크: 일부만 측정된 트리는 다시 꽂았을 때 다시 �
   await flush(); await flush();
   assert.deepEqual(calls.trees, [HOME, USB, USB]);
 });
+
+test('크기 트리: 30일 넘게 보이지 않은 디스크의 트리는 정리해 저장한다', async () => {
+  const tree = { name: 'x', path: '/x', bytes: 1, children: [] };
+  const trees = {
+    main: { t: NOW - 3600e3, root: HOME, partial: false, tree },
+    gone: { t: NOW - 31 * 86400e3, root: '/Volumes/G', partial: false, tree },
+  };
+  const { m, calls } = setup({ trees });
+  await m.start();
+  assert.deepEqual(Object.keys(calls.saveTrees.at(-1)), ['main']);
+  assert.equal(calls.saveTrees.at(-1).main.seen, NOW);
+});

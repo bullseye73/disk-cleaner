@@ -1,7 +1,7 @@
 // 감시 루프와 화면 상태. desktop API는 콜백으로 주입받아 Node에서 가짜로 테스트한다.
 import { nextIntervalMs, isDuScanDue } from '../core/alerts.js';
 import { MAIN_ID, evaluateVolumeAlerts, splitAlertState, joinAlertState, maxPercent } from '../core/volumes.js';
-import { buildTree } from '../core/tree.js';
+import { buildTree, pruneTrees } from '../core/tree.js';
 import { findGrowth, detectSpike, pruneHistory } from '../core/growth.js';
 import { classify } from '../core/rules.js';
 import { applyMinSize, normalizeMinBytes } from '../core/threshold.js';
@@ -196,6 +196,12 @@ export function createMonitor({
     s.lastCompactAt = t;
     s.history = pruneHistory(s.history, t);
     store.compactHistory(t).catch(warn('기록 정리'));
+    // 지금 보이는 디스크는 마지막으로 본 시각을 남기고, 30일 넘게 보이지 않은 디스크의 트리는 지운다.
+    const { trees, changed } = pruneTrees(s.trees, s.volumes.map((v) => v.id), t);
+    if (changed) {
+      s.trees = trees;
+      store.saveTrees(trees).catch(warn('크기 트리 저장'));
+    }
   }
 
   const scheduleTick = () => {
@@ -306,8 +312,8 @@ export function createMonitor({
     s.history = await store.loadHistory();
     s.entries = latestDuEntries(s.history);
     await resolveCheckExclusions();
-    maybeCompact();
     await sampleUsage();
+    maybeCompact(); // 첫 확인 뒤에: 지금 보이는 디스크를 알아야 트리 정리가 맞다.
     recompute();
     refresh();
     // du는 몇 분 걸릴 수 있으므로 df 감시를 먼저 예약한다.
