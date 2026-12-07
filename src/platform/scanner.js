@@ -1,10 +1,15 @@
 // df·du 실행. 데스크톱 API(childProcess, fs)는 주입받는다. 셸 없이 인자 배열로만 실행한다.
-import { parseDf, parseDu } from '../core/parse.js';
+import { parseDu, parseDfAll, parseDiskutilInfo } from '../core/parse.js';
 import { normalizePath, pathKey } from '../core/paths.js';
+import { mainVolume, externalRows, usbVolume } from '../core/volumes.js';
 
 const DU_BATCH = 20;
 const DU_CONCURRENCY = 2;
 const DU_TIMEOUT_MS = 120000;
+const DF_TIMEOUT_MS = 30000;
+const DISKUTIL_TIMEOUT_MS = 10000;
+const TREE_TIMEOUT_MS = 10 * 60e3;
+const DISKUTIL = '/usr/sbin/diskutil';
 const MAX_DEPTH = 4;
 const TARGET_NAMES = new Set(['target', 'node_modules', '.venv']);
 const NO_DESCEND = new Set(['node_modules', '.git', 'target', '.venv']);
@@ -70,8 +75,10 @@ async function mapLimit(items, limit, fn) {
   return out;
 }
 
-export function createScanner({ childProcess, fs, home, duTimeoutMs = DU_TIMEOUT_MS }) {
+export function createScanner({ childProcess, fs, home, duTimeoutMs = DU_TIMEOUT_MS, treeTimeoutMs = TREE_TIMEOUT_MS }) {
   const h = normalizePath(home, home);
+  // diskutil 결과 캐시: 장치(df 첫 열)+마운트 → 판별 결과. 꽂혀 있는 동안 바뀌지 않는다. 실패는 담지 않는다.
+  const diskInfo = new Map();
 
   const safeReaddir = async (p) => {
     try { return await fs.readdir(p); } catch { return null; }
@@ -105,9 +112,39 @@ export function createScanner({ childProcess, fs, home, duTimeoutMs = DU_TIMEOUT
     await walk(root, 1);
   }
 
-  async function readUsage() {
-    const { stdout } = await runCommand(childProcess, 'df', ['-k', '/System/Volumes/Data'], { timeoutMs: 30000 });
-    return parseDf(stdout);
+  async function diskutilInfo(row) {
+    const key = `${row.device}\n${row.mount}`;
+    if (diskInfo.has(key)) return diskInfo.get(key);
+    const { stdout, code } = await runCommand(childProcess, DISKUTIL, ['info', '-plist', row.mount], { timeoutMs: DISKUTIL_TIMEOUT_MS });
+    if (code !== 0) return null; // 타임아웃·오류: 이번에는 빼고 다음 확인 때 다시 묻는다.
+    const info = parseDiskutilInfo(stdout);
+    diskInfo.set(key, info);
+    return info;
+  }
+
+  // 감시할 디스크: 주 디스크 + USB 디스크. df는 -l(로컬만)이라 네트워크 마운트가 끊겨도 멈추지 않는다.
+  async function readVolumes() {
+    const { stdout } = await runCommand(childProcess, 'df', ['-kPl'], { timeoutMs: DF_TIMEOUT_MS });
+    const rows = parseDfAll(stdout);
+    const main = mainVolume(rows);
+    if (!main) throw new Error('df 출력에서 주 디스크(/System/Volumes/Data)를 찾지 못했습니다');
+    const candidates = externalRows(rows);
+    const live = new Set(candidates.map((r) => `${r.device}\n${r.mount}`));
+    for (const k of [...diskInfo.keys()]) if (!live.has(k)) diskInfo.delete(k); // 뺀 디스크는 잊는다(장치 번호 재사용 대비).
+    const volumes = [main];
+    for (const row of candidates) {
+      const v = usbVolume(row, await diskutilInfo(row));
+      if (v && !volumes.some((x) => x.id === v.id)) volumes.push(v);
+    }
+    return volumes;
+  }
+
+  // 크기 분포용 du: 깊이 2까지 파일·폴더 모두, 다른 파일시스템으로 넘어가지 않는다.
+  async function measureTree(root) {
+    const { stdout, code, timedOut, stderr } = await runCommand(childProcess, 'du', ['-k', '-a', '-x', '-d', '2', root], { timeoutMs: treeTimeoutMs });
+    const entries = parseDu(timedOut ? completeLines(stdout) : stdout);
+    if (entries.length === 0 && (timedOut || code !== 0)) throw new Error(stderr || 'du 출력이 없습니다');
+    return { entries, partial: timedOut };
   }
 
   async function measure(rules) {
@@ -161,5 +198,5 @@ export function createScanner({ childProcess, fs, home, duTimeoutMs = DU_TIMEOUT
     return { entries };
   }
 
-  return { readUsage, measure };
+  return { readVolumes, measureTree, measure };
 }

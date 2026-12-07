@@ -238,3 +238,23 @@ test('설정: 없거나 깨졌거나 선택지 밖이면 기본 최소 크기, �
   assert.deepEqual(JSON.parse(await fs.readFile(`${dir}/settings.json`, 'utf8')), { minBytes: GB });
   assert.deepEqual(await store.loadSettings(), { minBytes: GB });
 }));
+
+test('trees.json: 없으면 빈 객체, 저장 후 읽기, 깨졌거나 형식이 틀린 항목은 버린다', quiet(async () => {
+  const { fs, store } = mk();
+  assert.deepEqual(await store.loadTrees(), {});
+  const tree = { name: 'u', path: home, bytes: 5, children: [] };
+  await store.saveTrees({ main: { t: 1, root: home, partial: false, tree } });
+  assert.deepEqual(await store.loadTrees(), { main: { t: 1, root: home, partial: false, tree } });
+  fs.files[`${dir}/trees.json`] = JSON.stringify({ a: { t: 1, root: '/x', partial: true, tree }, b: { t: 'x' }, c: 5 });
+  assert.deepEqual(Object.keys(await store.loadTrees()), ['a']);
+  fs.files[`${dir}/trees.json`] = '{bad';
+  assert.deepEqual(await store.loadTrees(), {});
+}));
+
+test('예전 state.json(volumes 없음)도 그대로 읽고, volumes가 있으면 함께 돌려준다', async () => {
+  const { store } = mk({ [`${dir}/state.json`]: JSON.stringify({ notifiedLevel: 90, spikeActive: false }) });
+  assert.deepEqual(await store.loadState(), { notifiedLevel: 90, spikeActive: false });
+  const vols = { u: { notifiedLevel: 95, spikeActive: false } };
+  await store.saveState({ notifiedLevel: 0, spikeActive: false, volumes: vols });
+  assert.deepEqual((await store.loadState()).volumes, vols);
+});

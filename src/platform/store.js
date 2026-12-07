@@ -14,6 +14,8 @@ const isRule = (r) => isObject(r) && typeof r.pattern === 'string' && (r.tier ==
 const isExclusions = (v) => isObject(v) && Array.isArray(v.paths);
 const isRecord = (r) => isObject(r) && Number.isFinite(r.t) && (r.kind === 'df' || r.kind === 'du');
 const key = pathKey;
+const isTreeNode = (n) => isObject(n) && typeof n.name === 'string' && Number.isFinite(n.bytes) && Array.isArray(n.children);
+const isTreeRecord = (r) => isObject(r) && Number.isFinite(r.t) && typeof r.root === 'string' && isTreeNode(r.tree);
 
 export function createStore({ fs, home, defaultRules, now = () => Date.now() }) {
   const dir = `${normalizePath(home, home)}/.disk-cleaner`;
@@ -178,5 +180,15 @@ export function createStore({ fs, home, defaultRules, now = () => Date.now() }) 
 
   const saveSettings = ({ minBytes }) => writeJson('settings.json', { minBytes: normalizeMinBytes(minBytes) });
 
-  return { loadRules, loadExclusions, saveExclusions, loadHistory, appendRecord, compactHistory, loadState, saveState, loadSettings, saveSettings };
+  // 크기 트리: { [디스크 id]: { t, root, partial, tree } }. 형식이 틀린 항목은 버리고, 깨진 파일은 빈 값(다음 측정이 덮어쓴다).
+  async function loadTrees() {
+    const r = await readJson('trees.json', isObject);
+    const out = {};
+    for (const [id, rec] of Object.entries(r.value ?? {})) if (isTreeRecord(rec)) out[id] = rec;
+    return out;
+  }
+
+  const saveTrees = (trees) => writeJson('trees.json', trees);
+
+  return { loadTrees, saveTrees, loadRules, loadExclusions, saveExclusions, loadHistory, appendRecord, compactHistory, loadState, saveState, loadSettings, saveSettings };
 }
