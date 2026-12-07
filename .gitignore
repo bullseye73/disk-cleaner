@@ -3,3 +3,5 @@ dist/
 .superpowers/
 release/
 .claude/
+.preview/
+.DS_Store
