@@ -65,6 +65,7 @@ export function buildTree(entries, root, { top = TREE_TOP } = {}) {
     if (segs.length === 1) ensure(segs[0], p).bytes = bytes;
     else if (segs.length === 2) {
       const parent = ensure(segs[0]);
+      if (parent.bytes == null) parent.path = p.slice(0, p.lastIndexOf('/')); // 폴더 줄이 없으면 du가 준 원래 문자열에서
       parent.kids.set(segs[1], { name: segs[1], path: p, bytes, children: [] });
     }
   }

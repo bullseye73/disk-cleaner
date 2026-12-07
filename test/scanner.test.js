@@ -4,7 +4,7 @@ import { createFakeFs, createFakeExec } from './fakes.js';
 import { runCommand, createScanner } from '../src/platform/scanner.js';
 
 const HOME = '/Users/me';
-const isDu = (cmd) => cmd === 'du';
+const isDu = (cmd) => cmd === '/usr/bin/du';
 const rules = { version: 1, projectRoots: ['~/workspace'], rules: [
   { pattern: '~/.npm/_cacache', tier: 'safe', label: 'npm' },
   { pattern: '~/Library/Caches/*', tier: 'review', label: 'c' },
@@ -40,7 +40,7 @@ const plist = (bus, name, uuid) => `<plist><dict><key>BusProtocol</key><string>$
   (name ? `<key>VolumeName</key><string>${name}</string>` : '') + (uuid ? `<key>VolumeUUID</key><string>${uuid}</string>` : '') + '</dict></plist>';
 const isDiskutil = (mount) => (c, a) => c === '/usr/sbin/diskutil' && a[2] === mount;
 const volExec = (extra = []) => createFakeExec([
-  { match: (c) => c === 'df', stdout: DF_OUT },
+  { match: (c) => c === '/bin/df', stdout: DF_OUT },
   { match: isDiskutil('/Volumes/Recovery'), stdout: plist('Apple Fabric', 'Recovery', 'R') },
   { match: isDiskutil('/Volumes/HDD 1T'), stdout: plist('USB', 'HDD_1T', 'U-1') },
   { match: isDiskutil('/Volumes/Image'), stdout: plist('Disk Image', 'Image', 'I') },
@@ -50,9 +50,9 @@ const volExec = (extra = []) => createFakeExec([
 test('readVolumes: df -kPl 한 번, /Volumes 후보만 diskutil, USB만 남긴다', async () => {
   const exec = volExec();
   const vols = await createScanner({ childProcess: exec, fs: createFakeFs(), home: HOME }).readVolumes();
-  assert.deepEqual(exec.calls[0], { cmd: 'df', args: ['-kPl'] });
+  assert.deepEqual(exec.calls[0], { cmd: '/bin/df', args: ['-kPl'] });
   assert.deepEqual(vols.map((v) => [v.id, v.name, v.bus, v.percent]), [['main', 'Macintosh HD', 'internal', 60], ['U-1', 'HDD_1T', 'usb', 95]]);
-  assert.deepEqual(exec.calls.filter((c) => c.cmd !== 'df').map((c) => c.args), [
+  assert.deepEqual(exec.calls.filter((c) => c.cmd !== '/bin/df').map((c) => c.args), [
     ['info', '-plist', '/Volumes/Recovery'], ['info', '-plist', '/Volumes/HDD 1T'], ['info', '-plist', '/Volumes/Image'],
   ]);
 });
@@ -62,14 +62,14 @@ test('readVolumes: diskutil 결과는 장치 기준으로 캐시하고, 사라�
   const sc = createScanner({ childProcess: exec, fs: createFakeFs(), home: HOME });
   await sc.readVolumes();
   await sc.readVolumes();
-  assert.equal(exec.calls.filter((c) => c.cmd !== 'df').length, 3, '두 번째는 캐시');
+  assert.equal(exec.calls.filter((c) => c.cmd !== '/bin/df').length, 3, '두 번째는 캐시');
 });
 
 test('readVolumes: diskutil 실패는 결과로 캐시하지 않고 그 디스크만 이번에 뺀다(잠시 뒤 다시 묻는다)', async () => {
   let fail = true;
   const clock = { t: 0 };
   const exec = createFakeExec([
-    { match: (c) => c === 'df', stdout: DF_OUT },
+    { match: (c) => c === '/bin/df', stdout: DF_OUT },
     { match: (c, a) => c === '/usr/sbin/diskutil' && a[2] === '/Volumes/HDD 1T' && fail, code: 1 },
     { match: (c) => c === '/usr/sbin/diskutil', stdout: plist('USB', null, null) },
   ]);
@@ -82,7 +82,7 @@ test('readVolumes: diskutil 실패는 결과로 캐시하지 않고 그 디스�
 });
 
 test('readVolumes: 주 디스크 줄이 없으면 throw', async () => {
-  const exec = createFakeExec([{ match: (c) => c === 'df', stdout: 'Filesystem x\n/dev/disk1 1 1 0 100% /\n' }]);
+  const exec = createFakeExec([{ match: (c) => c === '/bin/df', stdout: 'Filesystem x\n/dev/disk1 1 1 0 100% /\n' }]);
   await assert.rejects(createScanner({ childProcess: exec, fs: createFakeFs(), home: HOME }).readVolumes(), /주 디스크/);
 });
 
@@ -99,7 +99,7 @@ test('measureTree: 폴더(du -k -x -d 2)와 파일(find … -exec du -k)을 합�
     { path: `${R}/a`, bytes: 5120 }, { path: R, bytes: 9216 }, { path: `${R}/f.bin`, bytes: 2048 }, { path: `${R}/a/g`, bytes: 1024 },
   ] });
   assert.deepEqual(exec.calls.map((c) => [c.cmd, c.args]), [
-    ['du', ['-k', '-x', '-d', '2', R]],
+    ['/usr/bin/du', ['-k', '-x', '-d', '2', R]],
     ['/usr/bin/find', [R, '-xdev', '-maxdepth', '2', '-type', 'f', '-exec', '/usr/bin/du', '-k', '{}', '+']],
   ]);
 });
@@ -138,7 +138,7 @@ test('measure: target은 깊이 4까지, 5는 제외, siblings 첨부, node_modu
   });
   const exec = createFakeExec([{ match: isDu, stdout: '' }]);
   await createScanner({ childProcess: exec, fs, home: HOME }).measure(rules);
-  const paths = exec.calls.filter((c) => c.cmd === 'du').flatMap((c) => c.args.slice(1));
+  const paths = exec.calls.filter((c) => c.cmd === '/usr/bin/du').flatMap((c) => c.args.slice(1));
   assert.ok(paths.includes(`${W}/a/target`));
   assert.ok(paths.includes(`${W}/a/b/c/target`));
   assert.ok(!paths.includes(`${W}/a/b/c/d/target`));
@@ -164,7 +164,7 @@ test('measure: 20개씩 묶고, 심볼릭 링크 제외, 고정 경로는 존재
   fs.readdir = async (p) => { const r = await origReaddir(p); return p === HOME ? [...r, { name: 'linkdir', isFile: false, isDirectory: false, isSymbolicLink: true }] : r; };
   const exec = createFakeExec([{ match: isDu, stdout: '' }]);
   await createScanner({ childProcess: exec, fs, home: HOME }).measure(rules);
-  const du = exec.calls.filter((c) => c.cmd === 'du');
+  const du = exec.calls.filter((c) => c.cmd === '/usr/bin/du');
   assert.ok(du.length >= 2);
   assert.ok(du.every((c) => c.args[0] === '-sk' && c.args.length - 1 <= 20));
   const all = du.flatMap((c) => c.args.slice(1));
@@ -190,7 +190,7 @@ test('measure: 한 세그먼트 전체가 *인 규칙(~/.gemini/*/browser_record
     { pattern: '~/**/x/*', tier: 'review', label: 'no' },
   ] };
   const { entries } = await createScanner({ childProcess: exec, fs, home: HOME }).measure(gem);
-  const all = exec.calls.filter((c) => c.cmd === 'du').flatMap((c) => c.args.slice(1));
+  const all = exec.calls.filter((c) => c.cmd === '/usr/bin/du').flatMap((c) => c.args.slice(1));
   assert.ok(all.includes(rec));
   assert.ok(!all.includes(`${HOME}/.gemini/other/browser_recordings`));
   assert.ok(!all.includes(`${HOME}/.gemini/linked/browser_recordings`));
@@ -226,7 +226,7 @@ test('measureTree: 외장 디스크에서 du가 권한 오류 밖의 오류로 �
 test('readVolumes: 실패한 diskutil은 5분 동안 다시 묻지 않는다', async () => {
   const clock = { t: 0 };
   const exec = createFakeExec([
-    { match: (c) => c === 'df', stdout: DF_OUT },
+    { match: (c) => c === '/bin/df', stdout: DF_OUT },
     { match: isDiskutil('/Volumes/HDD 1T'), code: 1 },
     { match: (c) => c === '/usr/sbin/diskutil', stdout: plist('Apple Fabric', 'x', 'y') },
   ]);

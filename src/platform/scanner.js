@@ -9,10 +9,12 @@ const DU_TIMEOUT_MS = 120000;
 const DF_TIMEOUT_MS = 30000;
 const DISKUTIL_TIMEOUT_MS = 10000;
 const TREE_TIMEOUT_MS = 10 * 60e3;
-const DISKUTIL = '/usr/sbin/diskutil';
+// 명령은 모두 절대 경로로 부른다(PATH에 따라 다른 df·du가 잡히지 않게).
+export const DF = '/bin/df';
+export const DISKUTIL = '/usr/sbin/diskutil';
 const DISKUTIL_RETRY_MS = 5 * 60e3; // 실패한 diskutil은 이만큼 다시 묻지 않는다(망가진 디스크가 매 확인을 늦추지 않게)
-const FIND = '/usr/bin/find';
-const DU = '/usr/bin/du';
+export const FIND = '/usr/bin/find';
+export const DU = '/usr/bin/du';
 const MAX_DEPTH = 4;
 const TARGET_NAMES = new Set(['target', 'node_modules', '.venv']);
 const NO_DESCEND = new Set(['node_modules', '.git', 'target', '.venv']);
@@ -147,7 +149,7 @@ export function createScanner({ childProcess, fs, home, duTimeoutMs = DU_TIMEOUT
 
   // 감시할 디스크: 주 디스크 + USB 디스크. df는 -l(로컬만)이라 네트워크 마운트가 끊겨도 멈추지 않는다.
   async function readVolumes() {
-    const { stdout } = await runCommand(childProcess, 'df', ['-kPl'], { timeoutMs: DF_TIMEOUT_MS });
+    const { stdout } = await runCommand(childProcess, DF, ['-kPl'], { timeoutMs: DF_TIMEOUT_MS });
     const rows = parseDfAll(stdout);
     const main = mainVolume(rows);
     if (!main) throw new Error('df 출력에서 주 디스크(/System/Volumes/Data)를 찾지 못했습니다');
@@ -169,7 +171,7 @@ export function createScanner({ childProcess, fs, home, duTimeoutMs = DU_TIMEOUT
   // 홈은 권한 오류로 끝나는 일이 흔하므로 종료 코드로 판단하지 않는다.
   async function measureTree(root, { external = false } = {}) {
     const deadline = Date.now() + treeTimeoutMs;
-    const dirs = await runCommand(childProcess, 'du', ['-k', '-x', '-d', '2', root], { timeoutMs: treeTimeoutMs });
+    const dirs = await runCommand(childProcess, DU, ['-k', '-x', '-d', '2', root], { timeoutMs: treeTimeoutMs });
     const entries = parseDu(dirs.timedOut ? completeLines(dirs.stdout) : dirs.stdout);
     if (entries.length === 0 && (dirs.timedOut || dirs.code !== 0)) throw new Error(dirs.stderr || 'du 출력이 없습니다');
     let partial = dirs.timedOut || (external && dirs.code !== 0 && hasRealError(dirs.stderr));
@@ -221,7 +223,7 @@ export function createScanner({ childProcess, fs, home, duTimeoutMs = DU_TIMEOUT
     const batches = [];
     for (let i = 0; i < list.length; i += DU_BATCH) batches.push(list.slice(i, i + DU_BATCH));
     const results = await mapLimit(batches, DU_CONCURRENCY, async (batch) => {
-      const { stdout, timedOut } = await runCommand(childProcess, 'du', ['-sk', ...batch.map((b) => b.path)], { timeoutMs: duTimeoutMs });
+      const { stdout, timedOut } = await runCommand(childProcess, DU, ['-sk', ...batch.map((b) => b.path)], { timeoutMs: duTimeoutMs });
       return parseDu(timedOut ? completeLines(stdout) : stdout);
     });
 

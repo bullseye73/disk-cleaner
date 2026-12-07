@@ -44,6 +44,7 @@ export function createMonitor({
   let scanRun = null; // 진행 중인 정리 측정(du). 크기 트리는 이것이 끝난 뒤에 돈다.
   const treeQueue = []; // 잴 디스크 id(순서대로 하나씩)
   let treeRun = null;
+  let treeMeasure = null; // 지금 도는 트리 측정(du). 정리 측정은 이것이 끝난 뒤에 시작한다.
 
   function recompute() {
     const trashed = s.trashed.map((x) => x.path);
@@ -84,13 +85,16 @@ export function createMonitor({
     } catch (e) {
       if (s.stopped) return;
       s.usageFailed = true;
+      s.appeared = []; // 이번 확인에서 새로 나타난 디스크는 없다(지난 값을 다시 쓰지 않게).
       warn('df')(e);
       return;
     }
     if (s.stopped) return; // 측정 중에 종료했으면 기록·알림을 남기지 않는다.
     const main = volumes.find((v) => v.main);
     const before = new Set(s.volumes.map((v) => v.id));
+    const after = new Set(volumes.map((v) => v.id));
     s.appeared = volumes.filter((v) => !before.has(v.id)).map((v) => v.id);
+    markGone([...before].filter((id) => !after.has(id)), now());
     s.volumes = volumes;
     s.usage = { totalBytes: main.totalBytes, usedBytes: main.usedBytes, availBytes: main.availBytes, percent: main.percent };
     s.usageFailed = false;
@@ -106,6 +110,14 @@ export function createMonitor({
       store.saveState(joinAlertState(state)).catch(warn('알림 상태 저장'));
     }
     for (const m of messages) notify(m);
+  }
+
+  // 뺀 디스크: 트리에 마지막으로 본 시각을 남긴다(30일 정리를 뺀 시각부터 센다).
+  function markGone(ids, t) {
+    const gone = ids.filter((id) => s.trees[id]);
+    if (!gone.length) return;
+    s.trees = { ...s.trees, ...Object.fromEntries(gone.map((id) => [id, { ...s.trees[id], seen: t }])) };
+    store.saveTrees(s.trees).catch(warn('크기 트리 저장'));
   }
 
   // ── 크기 트리: 디스크마다 du -a -d 2. 한 번에 하나씩, 정리 측정이 끝난 뒤에. ──
@@ -144,7 +156,8 @@ export function createMonitor({
       s.treeAttemptAt = { ...s.treeAttemptAt, [id]: now() }; // 실패해도 다음 확인 때 바로 다시 돌지 않게
       refresh();
       try {
-        const { entries, partial } = await scanner.measureTree(root, { external: !vol.main });
+        treeMeasure = Promise.resolve(scanner.measureTree(root, { external: !vol.main }));
+        const { entries, partial } = await treeMeasure.finally(() => { treeMeasure = null; });
         // 멈추기 전에 시작한 측정, 측정 중에 뺀 디스크의 측정은 버리고 시도로도 치지 않는다(다음에 다시 잰다).
         if (g !== gen || s.stopped || !s.volumes.some((v) => v.id === id)) { forgetAttempt(id); continue; }
         s.trees = { ...s.trees, [id]: { t: now(), root, partial: Boolean(partial), tree: buildTree(entries, root) } };
@@ -171,9 +184,10 @@ export function createMonitor({
   async function runScan() {
     if (s.scanning || s.stopped) return;
     s.scanning = true;
+    view.busy?.(true);
+    if (treeMeasure) await treeMeasure.catch(() => {}); // 트리 측정과 du를 겹쳐 돌리지 않는다.
     const startedAt = now();
     s.lastDuAttemptAt = startedAt;
-    view.busy?.(true);
     try {
       const { entries } = await scanner.measure(rules);
       s.entries = entries;
@@ -318,7 +332,7 @@ export function createMonitor({
     refresh();
     // du는 몇 분 걸릴 수 있으므로 df 감시를 먼저 예약한다.
     const scanning = isDuScanDue(duActivity(), now()) ? scan() : null;
-    const trees = enqueueTrees();
+    const trees = enqueueTrees({ again: s.volumes.map((v) => v.id) }); // 일부만 측정된 트리는 기한과 관계없이 다시 잰다.
     scheduleTick();
     await scanning;
     await trees;

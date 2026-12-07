@@ -106,3 +106,11 @@ test('pruneTrees: 지금 있는 디스크는 seen을 갱신하고, 30일 넘게 
   assert.equal(r.changed, true);
   assert.equal(pruneTrees(r.trees, ['main'], now).changed, false);
 });
+
+test('buildTree: 폴더 줄 없이 NFD 경로만 있으면 폴더 경로는 du가 준 원래(NFD) 문자열에서 만든다', () => {
+  const root = '/Volumes/백업'.normalize('NFD');
+  const dir = `${root}/${'사진'.normalize('NFD')}`;
+  const t = buildTree([{ path: `${dir}/a.jpg`, bytes: 5 }], root);
+  assert.equal(t.children[0].name, '사진');
+  assert.equal(t.children[0].path, dir);
+});

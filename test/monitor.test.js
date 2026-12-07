@@ -572,3 +572,55 @@ test('크기 트리: 30일 넘게 보이지 않은 디스크의 트리는 정리
   assert.deepEqual(Object.keys(calls.saveTrees.at(-1)), ['main']);
   assert.equal(calls.saveTrees.at(-1).main.seen, NOW);
 });
+
+test('df 실패: 앞서 새로 꽂힌 디스크를 다시 "새로 나타남"으로 보지 않는다(일부 측정 트리를 매번 다시 재지 않음)', async () => {
+  const orig = console.warn; console.warn = () => {};
+  try {
+    const measureTree = (root) => ({ entries: [{ path: root, bytes: GiB }], partial: root === USB });
+    const { m, calls } = setup({ measureTree, usages: [usageAt(70), [mainV(usageAt(70)), usbV(40)], new Error('df'), new Error('df')] });
+    await m.start();
+    await calls.scheduled.at(-1).fn(); await flush(); await flush();
+    assert.deepEqual(calls.trees, [HOME, USB]);
+    await calls.scheduled.at(-1).fn(); await flush(); await flush();
+    assert.deepEqual(calls.trees, [HOME, USB]);
+  } finally { console.warn = orig; }
+});
+
+test('시작: 저장된 트리가 일부만 측정이면 기한과 관계없이 다시 잰다', async () => {
+  const trees = { main: { t: NOW - 3600e3, root: HOME, partial: true, tree: { name: 'u', path: HOME, bytes: 1, children: [] } } };
+  const { m, calls } = setup({ trees });
+  await m.start();
+  assert.deepEqual(calls.trees, [HOME]);
+});
+
+test('정리 측정: 크기 트리를 재는 중이면 그 측정이 끝난 뒤에 시작한다(du 겹침 없음)', async () => {
+  let release;
+  const history = [{ t: NOW - 3600e3, kind: 'du', entries: [{ path: NPM, bytes: GiB }] }];
+  const measureTree = (root) => new Promise((r) => { release = () => r({ entries: [{ path: root, bytes: GiB }], partial: false }); });
+  const { m, calls } = setup({ history, measureTree, usages: [usageAt(70)] });
+  const started = m.start();
+  await flush(); await flush();
+  assert.deepEqual(calls.trees, [HOME]);
+  const rescan = lastFull(calls).handlers.onRescan();
+  await flush(); await flush();
+  assert.equal(calls.measure, 0, '트리 측정 중에는 정리 측정을 시작하지 않는다');
+  release();
+  await flush(); await flush();
+  assert.equal(calls.measure, 1);
+  release?.();
+  await rescan; await started;
+});
+
+test('크기 트리 정리: 디스크를 뺀 시각을 마지막으로 본 시각으로 남겨 30일을 정확히 센다', async () => {
+  const clock = { t: NOW };
+  const tree = { name: 'x', path: USB, bytes: 1, children: [] };
+  const trees = { main: { t: NOW - 3600e3, root: HOME, partial: false, tree: { ...tree, path: HOME } }, U1: { t: NOW - 3600e3, root: USB, partial: false, tree } };
+  const { m, calls } = setup({ clock, trees, usages: [[mainV(usageAt(70)), usbV(40)], usageAt(70)] });
+  await m.start();
+  clock.t = NOW + 20 * 3600e3; // 20시간 뒤 뺌
+  await calls.scheduled.at(-1).fn(); await flush();
+  clock.t = NOW + 30 * 86400e3 + 2 * 3600e3; // 처음 본 뒤 30일+2시간, 뺀 뒤로는 30일이 안 됨
+  await calls.scheduled.at(-1).fn(); await flush();
+  assert.ok(calls.saveTrees.at(-1).U1, '뺀 지 30일이 안 된 디스크 트리는 남긴다');
+  assert.equal(calls.saveTrees.at(-1).U1.seen, NOW + 20 * 3600e3);
+});
