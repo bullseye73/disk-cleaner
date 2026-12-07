@@ -12,7 +12,7 @@ const base = (o = {}) => ({
 test('선택 3개, 합계 4.1GiB → 버튼 문구', () => {
   const rec = [cand('/Users/me/a', 2.2 * GiB), cand('/Users/me/b', 1 * GiB), cand('/Users/me/c', 0.9 * GiB)];
   const vm = buildViewModel(base({ candidates: { recommended: rec, review: [] }, selection: new Set(rec.map((c) => c.path)) }));
-  assert.equal(vm.buttonLabel, '3개 · 4.1GB 휴지통으로');
+  assert.equal(vm.buttonLabel, '3개 4.1GB 휴지통으로 옮기기');
   assert.equal(vm.buttonDisabled, false);
 });
 test('선택 0개 → 비활성', () => {
@@ -58,7 +58,7 @@ test('트레이 메뉴', () => {
 test('결과 문구', () => {
   assert.equal(buildViewModel(base()).resultText, null);
   const vm = buildViewModel(base({ lastResult: { moved: [{ path: '/Users/me/a', bytes: 2 * GiB }], failed: [{ path: '/Users/me/b', reason: '예외 폴더' }] } }));
-  assert.match(vm.resultText, /1개 · 2\.0GB/); assert.match(vm.resultText, /~\/b/); assert.match(vm.resultText, /예외 폴더/);
+  assert.match(vm.resultText, /^1개 2\.0GB를 휴지통으로 옮겼습니다\.$/m); assert.doesNotMatch(vm.resultText, /·/); assert.match(vm.resultText, /~\/b/); assert.match(vm.resultText, /예외 폴더/);
   assert.match(vm.resultText, /휴지통을 비워야 공간이 생깁니다\./);
 });
 test('예외 목록: 홈은 ~, 잠금 표시', () => {
@@ -80,7 +80,7 @@ test('선택 합계: 다른 선택 항목 안에 있는 경로는 두 번 세지
   const rec = [cand('/Users/me/Library/Caches/pip', 1 * GiB), cand('/Users/me/x', 0.5 * GiB)];
   const rev = [cand('/Users/me/Library/Caches', 3 * GiB, { tier: 'review' }), cand('/Users/me/Library/Caches2', 0.5 * GiB, { tier: 'review' })];
   const vm = buildViewModel(base({ candidates: { recommended: rec, review: rev }, selection: new Set([...rec, ...rev].map((c) => c.path)) }));
-  assert.equal(vm.buttonLabel, '4개 · 4.0GB 휴지통으로');
+  assert.equal(vm.buttonLabel, '4개 4.0GB 휴지통으로 옮기기');
 });
 
 test('최소 크기: 선택지와 선택 상태, 숨긴 항목 안내', () => {

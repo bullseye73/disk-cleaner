@@ -109,7 +109,7 @@ function resultText(result, home) {
   const failed = result.failed ?? [];
   const lines = [];
   const sum = moved.reduce((s, m) => s + m.bytes, 0);
-  lines.push(`${moved.length}개 · ${formatBytes(sum)}를 휴지통으로 옮겼습니다.`);
+  lines.push(`${moved.length}개 ${formatBytes(sum)}를 휴지통으로 옮겼습니다.`);
   for (const f of failed) lines.push(`옮기지 못함: ${displayPath(f.path, home)} (${f.reason})`);
   lines.push(TRASH_NOTE);
   return lines.join('\n');
@@ -161,7 +161,7 @@ export function buildViewModel({ volumes: vols, selectedId = MAIN_ID, trees = {}
     showCleanup: !selected || Boolean(selected.main),
     recommended: candidates.recommended.map((c) => ({ ...c, display: displayPath(c.path, home), selected: selection.has(c.path), sizeText: formatBytes(c.bytes), growthText: c.growthBytes ? formatBytes(c.growthBytes) : '' })),
     review: candidates.review.map((c) => ({ ...c, display: displayPath(c.path, home), selected: selection.has(c.path), sizeText: formatBytes(c.bytes), growthText: c.growthBytes ? formatBytes(c.growthBytes) : '' })),
-    buttonLabel: picked.length ? `${picked.length}개 · ${formatBytes(sum)} 휴지통으로` : '선택한 항목 없음',
+    buttonLabel: picked.length ? `${picked.length}개 ${formatBytes(sum)} 휴지통으로 옮기기` : '선택한 항목 없음',
     buttonDisabled: picked.length === 0 || exclusionsBroken, // 예외 목록이 깨졌으면 휴지통 이동을 막는다.
     trayTitle: top == null ? '—' : `${top}%`,
     trayMenu,

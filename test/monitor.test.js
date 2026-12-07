@@ -148,7 +148,7 @@ test('휴지통: 선택 항목을 넘기고, 결과 표시, 다시 측정, 옮�
   assert.equal(calls.readUsage, reads + 1);
   const vm = lastFull(calls).vm;
   assert.equal(vm.recommended.length, 0);
-  assert.match(vm.resultText, /1개 · 2.0GB를 휴지통으로/);
+  assert.match(vm.resultText, /1개 2.0GB를 휴지통으로 옮겼습니다/);
   assert.equal(vm.header.percentText, '92%');
 });
 
