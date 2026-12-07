@@ -66,8 +66,10 @@ export function trayOptions(vm, icon, { onClick }) {
 // 트레이를 눌렀을 때: 보이는 팝오버면 닫는다. 트레이를 누르는 순간 창이 포커스를 잃어 막 닫혔다면(blurHiddenAt)
 // 그 누름은 "닫기"였으므로 다시 열지 않는다. 그 밖에는 팝오버로 연다.
 const BLUR_TOGGLE_MS = 400;
-export function trayClickAction({ mode, visible, blurHiddenAt = null, now }) {
+// fullVisible: 전체 화면이 떠 있음 → 트레이 클릭으로 숨긴다(전체 정보 보기/숨기기).
+export function trayClickAction({ mode, visible, fullVisible = false, blurHiddenAt = null, now }) {
   if (mode === 'popover' && visible) return 'hide';
+  if (mode === 'full' && fullVisible) return 'hide';
   if (mode === 'popover' && blurHiddenAt != null && now - blurHiddenAt < BLUR_TOGGLE_MS) return 'none';
   return 'popover';
 }
@@ -79,10 +81,26 @@ export function popoverSize(diskCount) {
   return { width: Math.max(340, cols * 150 + 40), height: 212 + Math.ceil(n / 3) * 200 };
 }
 
+// 팝오버 자리: 포인터가 있는 화면에서 포인터 x 가운데, 메뉴 막대 바로 밑(포인터가 더 아래면 포인터 밑).
+// 화면 가장자리에서 MARGIN 안쪽에 머문다. 화면 정보가 없으면 null.
+const POP_MARGIN = 8;
+const POP_GAP = 6;
+const inside = (b, p) => p.x >= b.x && p.x < b.x + b.width && p.y >= b.y && p.y < b.y + b.height;
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(v, hi));
+export function popoverBounds(cursor, { width, height }, displays) {
+  const d = displays?.find((x) => inside(x.bounds, cursor)) ?? displays?.[0];
+  if (!d) return null;
+  const wa = d.workArea ?? d.bounds;
+  const x = clamp(Math.round(cursor.x - width / 2), wa.x + POP_MARGIN, wa.x + wa.width - width - POP_MARGIN);
+  const y = clamp(Math.max(cursor.y, wa.y) + POP_GAP, wa.y + POP_GAP, wa.y + wa.height - height - POP_MARGIN);
+  return { x, y, width, height };
+}
+
 const FEATURES = [
   ['full-access', '디스크 검사와 정리'],
   ['notifications', '알림'],
   ['menu-bar', '메뉴바 표시'],
+  ['overlay', '아이콘 아래에 요약 띄우기'],
 ];
 export const PERMISSIONS = FEATURES.map(([name]) => name);
 
@@ -95,6 +113,7 @@ export function permissionPlan(states) {
     canScan: granted('full-access'),
     notifications: granted('notifications'),
     menuBar: granted('menu-bar'),
+    overlay: granted('overlay'),
     off: FEATURES.filter(([n]) => s[n] !== 'granted').map(([, label]) => label),
     anyDenied: PERMISSIONS.some((n) => s[n] === 'denied'),
   };

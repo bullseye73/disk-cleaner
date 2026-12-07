@@ -15,7 +15,7 @@ test('npm run build가 매니페스트를 담은 단일 HTML을 만든다', () =
 
   const m = html.match(/<script type="application\/json" id="claude-artifacts-manifest">([^<]*)<\/script>/);
   assert.ok(m, '매니페스트 스크립트가 있어야 한다');
-  assert.deepEqual(JSON.parse(m[1]).permissions, ['full-access', 'notifications', 'menu-bar']);
+  assert.deepEqual(JSON.parse(m[1]).permissions, ['full-access', 'notifications', 'menu-bar', 'overlay']);
 
   assert.ok(!html.includes('<!--APP-->'), '자리표시자가 남으면 안 된다');
   assert.ok(!/\bimport /.test(html), '번들에 import 구문이 남으면 안 된다');
@@ -27,7 +27,7 @@ import { APP_VERSION } from '../src/version.js';
 
 test('버전: src/version.js 와 package.json 이 같고, 번들 바닥에 v<버전>이 들어간다', () => {
   const pkg = JSON.parse(readFileSync(`${root}/package.json`, 'utf8'));
-  assert.equal(APP_VERSION, '1.3.0');
+  assert.equal(APP_VERSION, '1.4.0');
   assert.equal(pkg.version, APP_VERSION);
   execFileSync('npm', ['run', 'build'], { cwd: root, stdio: 'pipe' });
   assert.ok(readFileSync(`${root}/dist/index.html`, 'utf8').includes(APP_VERSION));

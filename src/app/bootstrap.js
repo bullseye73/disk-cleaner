@@ -6,7 +6,7 @@ import { drawAppIcon, drawTrayIcon } from '../ui/icon.js';
 import { createStore } from '../platform/store.js';
 import { createScanner } from '../platform/scanner.js';
 import { trashSelected, expandExclusions } from '../platform/cleaner.js';
-import { permissionPlan, trayOptions, trayClickAction, popoverSize, dedupe } from './logic.js';
+import { permissionPlan, trayOptions, trayClickAction, popoverSize, popoverBounds, dedupe } from './logic.js';
 import { createMonitor } from './monitor.js';
 
 // 매번 같은 값이어야 한다(다르면 창을 다시 만들고 페이지가 다시 로드된다).
@@ -67,7 +67,7 @@ async function resolvePermissions(root, desktop) {
     if (plan.canScan) return plan;
     if (plan.toRequest.includes('full-access')) {
       await waitForClick(root, { title: '권한이 필요합니다', lines: ['디스크를 검사·정리하고, 사용률을 메뉴바와 알림으로 알려 주려면 아래 권한을 허용하세요.'],
-        list: ['전체 접근: 디스크 사용량 측정과 휴지통 이동', '알림: 90%·95%를 넘거나 급증할 때', '메뉴바: 사용률 표시'],
+        list: ['전체 접근: 디스크 사용량 측정과 휴지통 이동', '알림: 90%·95%를 넘거나 급증할 때', '메뉴바: 사용률 표시', '화면 위치: 메뉴바 아이콘을 누른 자리 바로 아래에 요약 띄우기'],
         buttons: [{ label: '권한 허용', primary: true, onClick: () => attempt('permissions.request', () => desktop.permissions.request(plan.toRequest)) }] });
       continue;
     }
@@ -153,22 +153,38 @@ export async function boot(root, { defaultRules }) {
   const scanner = createScanner({ childProcess: desktop.childProcess, fs: desktop.fs, home });
   const [rules, ex, settings] = await Promise.all([store.loadRules(), store.loadExclusions(), store.loadSettings()]);
   // 알림·메뉴바는 나중에 허용될 수 있으므로 현재 상태를 담아 두고 호출할 때 확인한다.
-  const features = { notifications: plan.notifications, menuBar: plan.menuBar };
+  const features = { notifications: plan.notifications, menuBar: plan.menuBar, overlay: plan.overlay };
   let trayIcon = null;
   let monitor = null;
   let view = null;
 
-  // ── 창 모드: 전체 화면과 메뉴바 팝오버(작은 창을 메뉴 막대 오른쪽 아래에 붙여 연다). ──
+  // ── 창 모드: 전체 화면과 메뉴바 팝오버(작은 창을 메뉴바 아이콘을 누른 자리 바로 아래에 연다). ──
   // seq: 창 전환 세대. 전환 중에 다른 전환(숨기기·다시 열기)이 끼면 앞의 전환은 결과를 남기지 않는다.
-  const win = { mode: 'full', popoverShown: false, blurHiddenAt: null, fullBounds: null, seq: 0, popoverDisks: 0 };
+  // spot: 팝오버를 연 순간의 포인터와 화면 목록(overlay 권한이 없거나 읽지 못하면 null → 오른쪽 위 고정).
+  const win = { mode: 'full', popoverShown: false, blurHiddenAt: null, fullBounds: null, seq: 0, popoverDisks: 0, spot: null };
   const hideWindow = () => { win.seq += 1; win.popoverShown = false; return attempt('window.hide', () => desktop.window.hide()); };
-  const placePopover = (n) => desktop.window.place({ anchor: 'top_right', margin: 8, ...popoverSize(n) });
+  const readSpot = async () => {
+    if (!features.overlay || !desktop.screen) return null;
+    try {
+      const [cursor, displays] = await Promise.all([desktop.screen.getCursorScreenPoint(), desktop.screen.getAllDisplays()]);
+      return { cursor, displays };
+    } catch (e) { warn('screen')(e); return null; }
+  };
+  const placePopover = async (n) => {
+    const bounds = win.spot && popoverBounds(win.spot.cursor, popoverSize(n), win.spot.displays);
+    if (bounds) {
+      try { await desktop.window.setBounds(bounds); return; } catch (e) { warn('window.setBounds')(e); }
+    }
+    await desktop.window.place({ anchor: 'top_right', margin: 8, ...popoverSize(n) });
+  };
   const restoreFull = async () => {
     if (win.fullBounds) await attempt('window.setBounds', () => desktop.window.setBounds(win.fullBounds));
     else await attempt('window.place', () => desktop.window.place({ anchor: 'center', ...FULL_SIZE }));
   };
   const showPopover = async () => {
     const seq = ++win.seq;
+    win.spot = await readSpot(); // 누른 순간의 포인터 자리(창을 띄우기 전에 읽는다)
+    if (seq !== win.seq) return;
     // 전체 화면이 떠 있었으면 그 자리·크기를 기억했다가 "전체 보기" 때 돌려준다.
     if (win.mode === 'full' && document.visibilityState === 'visible') {
       try { win.fullBounds = await desktop.window.getBounds(); } catch (e) { warn('window.getBounds')(e); }
@@ -203,10 +219,17 @@ export async function boot(root, { defaultRules }) {
     win.popoverDisks = n;
     attempt('window.place', () => placePopover(n));
   };
+  // 전체 화면을 숨길 때 자리·크기를 기억해 두고 "전체 보기" 때 돌려준다.
+  const hideFull = async () => {
+    try { win.fullBounds = await desktop.window.getBounds(); } catch (e) { warn('window.getBounds')(e); }
+    await hideWindow();
+  };
   const onTrayClick = () => {
-    const action = trayClickAction({ mode: win.mode, visible: win.popoverShown, blurHiddenAt: win.blurHiddenAt, now: Date.now() });
+    const fullVisible = win.mode === 'full' && document.visibilityState === 'visible';
+    const action = trayClickAction({ mode: win.mode, visible: win.popoverShown, fullVisible, blurHiddenAt: win.blurHiddenAt, now: Date.now() });
     win.blurHiddenAt = null; // 한 번 쓰면 지운다
-    if (action === 'hide') hideWindow();
+    if (action === 'hide' && win.mode === 'full') hideFull().catch(warn('전체 화면 숨기기'));
+    else if (action === 'hide') hideWindow();
     else if (action === 'popover') showPopover().catch(warn('팝오버'));
   };
   // 팝오버는 다른 곳을 누르거나 Esc를 누르면 닫힌다(메뉴처럼). 트레이를 눌러 닫힌 경우는 trayClickAction이 다시 열지 않게 거른다.
@@ -224,7 +247,7 @@ export async function boot(root, { defaultRules }) {
     (vm) => JSON.stringify([vm.trayTitle, vm.trayTip]));
   const setBadge = dedupe((text) => desktop.app.dock.setBadge(text), String);
   const notice = createNotice(desktop, (next) => {
-    Object.assign(features, { notifications: next.notifications, menuBar: next.menuBar });
+    Object.assign(features, { notifications: next.notifications, menuBar: next.menuBar, overlay: next.overlay });
     monitor?.refresh();
   });
   notice.update(plan);

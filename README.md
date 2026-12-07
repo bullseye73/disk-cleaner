@@ -14,14 +14,14 @@ Claude 데스크톱 앱의 아티팩트(`desktop` capability)로 동작합니다
 ## 요구 사항
 - macOS
 - Claude 데스크톱 앱(아티팩트를 앱으로 설치할 수 있는 계정)
-- 권한: 전체 접근(df, du 실행과 휴지통 이동), 알림, 메뉴 막대
+- 권한: 전체 접근(df, du 실행과 휴지통 이동), 알림, 메뉴 막대, overlay(팝오버를 아이콘 아래에 띄울 포인터 위치)
 
 ## 설치
 1. [Releases](../../releases)에서 `disk-cleaner-v<버전>.zip`을 받아 풀고, 같이 올라온 `.sha256`으로 확인합니다.
    ```bash
    shasum -a 256 -c disk-cleaner-v1.2.2.zip.sha256
    ```
-2. Claude에서 `index.html`을 아티팩트로 게시하고 `desktop` capability를 선언합니다. 페이지 안의 매니페스트가 권한(`full-access`, `notifications`, `menu-bar`)을 밝힙니다.
+2. Claude에서 `index.html`을 아티팩트로 게시하고 `desktop` capability를 선언합니다. 페이지 안의 매니페스트가 권한(`full-access`, `notifications`, `menu-bar`, `overlay`)을 밝힙니다.
 3. 아티팩트 메뉴에서 **Install as app**을 누르고, 처음 실행할 때 권한을 허용합니다.
 
 같은 아티팩트에 새 버전을 게시하면 설치한 앱이 자동으로 업데이트됩니다.

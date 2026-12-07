@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   dfRecord, duRecord, lastDuAt, latestDuEntries, dropPaths, nextSelection, badgeText,
-  trayOptions, trayClickAction, popoverSize, permissionPlan, isCompactDue, renderKey, withUsageError, USAGE_ERROR_TEXT, trashCandidates, dedupe,
+  trayOptions, trayClickAction, popoverSize, popoverBounds, permissionPlan, isCompactDue, renderKey, withUsageError, USAGE_ERROR_TEXT, trashCandidates, dedupe,
 } from '../src/app/logic.js';
 
 const usage = { totalBytes: 100, usedBytes: 75, availBytes: 25, percent: 75 };
@@ -70,7 +70,7 @@ test('permissionPlan: prompt가 있으면 요청 대상 목록을 준다', () =>
 });
 
 test('permissionPlan: 전체 접근이 없으면 스캔 불가, 꺼진 기능 목록', () => {
-  const p = permissionPlan({ 'full-access': 'denied', notifications: 'granted', 'menu-bar': 'unavailable' });
+  const p = permissionPlan({ 'full-access': 'denied', notifications: 'granted', 'menu-bar': 'unavailable', overlay: 'granted' });
   assert.deepEqual(p.toRequest, []);
   assert.equal(p.canScan, false);
   assert.deepEqual(p.off, ['디스크 검사와 정리', '메뉴바 표시']);
@@ -78,11 +78,19 @@ test('permissionPlan: 전체 접근이 없으면 스캔 불가, 꺼진 기능 �
 });
 
 test('permissionPlan: 알림만 거부되면 스캔은 가능하고 알림만 꺼진다', () => {
-  const p = permissionPlan({ 'full-access': 'granted', notifications: 'denied', 'menu-bar': 'granted' });
+  const p = permissionPlan({ 'full-access': 'granted', notifications: 'denied', 'menu-bar': 'granted', overlay: 'granted' });
   assert.equal(p.canScan, true);
   assert.equal(p.notifications, false);
   assert.equal(p.menuBar, true);
+  assert.equal(p.overlay, true);
   assert.deepEqual(p.off, ['알림']);
+});
+
+test('permissionPlan: overlay가 없으면 팝오버를 포인터 아래에 띄우는 기능만 꺼진다', () => {
+  const p = permissionPlan({ 'full-access': 'granted', notifications: 'granted', 'menu-bar': 'granted', overlay: 'prompt' });
+  assert.equal(p.overlay, false);
+  assert.deepEqual(p.toRequest, ['overlay']);
+  assert.deepEqual(p.off, ['아이콘 아래에 요약 띄우기']);
 });
 
 test('permissionPlan: 상태를 모르면(빈 값) 모두 꺼진 것으로 본다', () => {
@@ -145,7 +153,7 @@ test('dedupe: 호출이 실패하면 키를 기록하지 않아 다음에 다시
 });
 
 test('permissionPlan: 전체 접근만 허용되면 알림이 prompt여도 스캔 가능, 꺼진 기능과 요청 대상에 알림', () => {
-  const p = permissionPlan({ 'full-access': 'granted', notifications: 'prompt', 'menu-bar': 'granted' });
+  const p = permissionPlan({ 'full-access': 'granted', notifications: 'prompt', 'menu-bar': 'granted', overlay: 'granted' });
   assert.equal(p.canScan, true);
   assert.deepEqual(p.toRequest, ['notifications']);
   assert.deepEqual(p.off, ['알림']);
@@ -173,6 +181,9 @@ test('trayClickAction: 보이는 팝오버면 닫고, 아니면 팝오버를 연
   assert.equal(trayClickAction({ mode: 'popover', visible: true, now: 1000 }), 'hide');
   assert.equal(trayClickAction({ mode: 'popover', visible: false, now: 1000 }), 'popover');
   assert.equal(trayClickAction({ mode: 'full', visible: true, now: 1000 }), 'popover');
+  // 전체 화면이 떠 있으면 트레이 클릭은 숨기기(전체 정보 보기/숨기기 토글)
+  assert.equal(trayClickAction({ mode: 'full', visible: false, fullVisible: true, now: 1000 }), 'hide');
+  assert.equal(trayClickAction({ mode: 'full', visible: false, fullVisible: false, now: 1000 }), 'popover');
   assert.equal(trayClickAction({ mode: 'popover', visible: false, blurHiddenAt: 800, now: 1000 }), 'none');
   assert.equal(trayClickAction({ mode: 'popover', visible: false, blurHiddenAt: 100, now: 1000 }), 'popover');
 });
@@ -183,6 +194,28 @@ test('popoverSize: 디스크 3개까지 한 줄(칸 150px), 넘으면 줄을 늘
   assert.deepEqual(popoverSize(3), { width: 490, height: 412 });
   assert.deepEqual(popoverSize(4), { width: 490, height: 612 });
   assert.deepEqual(popoverSize(0), { width: 340, height: 412 });
+});
+
+test('popoverBounds: 포인터 아래 가운데, 메뉴 막대 바로 밑에 놓고 화면 밖으로 나가지 않는다', () => {
+  const displays = [
+    { bounds: { x: 0, y: 0, width: 1440, height: 900 }, workArea: { x: 0, y: 25, width: 1440, height: 875 } },
+    { bounds: { x: 1440, y: 0, width: 1920, height: 1080 }, workArea: { x: 1440, y: 30, width: 1920, height: 1050 } },
+  ];
+  const size = { width: 340, height: 412 };
+  // 메뉴 막대 안의 아이콘을 누름 → 포인터 x 가운데, 작업 영역 위 + 6
+  assert.deepEqual(popoverBounds({ x: 1000, y: 12 }, size, displays), { x: 830, y: 31, width: 340, height: 412 });
+  // 오른쪽 끝 아이콘 → 화면 오른쪽 여백 8을 넘지 않게
+  assert.deepEqual(popoverBounds({ x: 1430, y: 12 }, size, displays), { x: 1092, y: 31, width: 340, height: 412 });
+  // 왼쪽 끝 → 왼쪽 여백 8
+  assert.deepEqual(popoverBounds({ x: 20, y: 10 }, size, displays), { x: 8, y: 31, width: 340, height: 412 });
+  // 두 번째 화면의 메뉴 막대
+  assert.deepEqual(popoverBounds({ x: 2000, y: 15 }, size, displays), { x: 1830, y: 36, width: 340, height: 412 });
+  // 포인터가 화면 아래쪽이면 위로 밀어 올린다
+  assert.deepEqual(popoverBounds({ x: 700, y: 800 }, size, displays), { x: 530, y: 480, width: 340, height: 412 });
+  // 어느 화면에도 없으면 첫 화면 기준
+  assert.deepEqual(popoverBounds({ x: -500, y: 5 }, size, displays), { x: 8, y: 31, width: 340, height: 412 });
+  // 화면 정보가 없으면 null(호출하는 쪽이 오른쪽 위 고정 위치로 대신한다)
+  assert.equal(popoverBounds({ x: 1, y: 1 }, size, []), null);
 });
 
 test('dedupe.reset: 같은 값도 다시 부른다', async () => {
