@@ -1,5 +1,7 @@
 // 감시 루프와 화면 상태. desktop API는 콜백으로 주입받아 Node에서 가짜로 테스트한다.
-import { evaluateAlerts, nextIntervalMs, isDuScanDue } from '../core/alerts.js';
+import { nextIntervalMs, isDuScanDue } from '../core/alerts.js';
+import { MAIN_ID, evaluateVolumeAlerts, splitAlertState, joinAlertState, maxPercent } from '../core/volumes.js';
+import { buildTree } from '../core/tree.js';
 import { findGrowth, detectSpike, pruneHistory } from '../core/growth.js';
 import { classify } from '../core/rules.js';
 import { applyMinSize, normalizeMinBytes } from '../core/threshold.js';
@@ -23,11 +25,14 @@ export function createMonitor({
 }) {
   const s = {
     usage: null, usageFailed: false, history: [], alertState: null,
+    volumes: [], // 감시 중인 디스크(주 디스크 + USB). usage는 그중 주 디스크.
+    launched: new Set(), // 이번 실행에서 알림 판단을 한 디스크 id(처음이면 실행 시 알림)
+    trees: {}, treeBusy: null, treeFailed: {}, treeAttemptAt: {}, // 크기 트리와 측정 상태(디스크 id별)
+    selectedId: MAIN_ID, treePath: null, // 고른 디스크와 트리맵에서 연 폴더
     entries: [], candidates: { recommended: [], review: [] }, selection: new Set(),
     trashed: [], // [{ path, t }] 휴지통으로 옮긴 경로와 시각
     exclusions: initialExclusions, checkExclusions: initialExclusions, exclusionsBroken: Boolean(exclusionsBroken), lastResult: null, lastCompactAt: null, scanning: false, trashing: false,
     lastDuAttemptAt: null, // 실패한 du도 포함: 실패해도 매 tick 다시 돌지 않게 한다.
-    launchPending: true, // 이번 실행에서 처음 성공한 df가 "실행 시 알림"으로 판단된다.
     minBytes: normalizeMinBytes(minBytes), hidden: { count: 0, bytes: 0 }, // 최소 크기 기준과 그 때문에 숨긴 후보
     stopped: false, // 종료를 눌러 감시를 멈췄다: 확인·스캔 결과를 반영하지 않는다.
   };
@@ -36,6 +41,9 @@ export function createMonitor({
   let gen = 0;
   let settingsSave = Promise.resolve(); // 설정 저장은 순서대로(마지막 값이 남게)
   let renderedKey = null;
+  let scanRun = null; // 진행 중인 정리 측정(du). 크기 트리는 이것이 끝난 뒤에 돈다.
+  const treeQueue = []; // 잴 디스크 id(순서대로 하나씩)
+  let treeRun = null;
 
   function recompute() {
     const trashed = s.trashed.map((x) => x.path);
@@ -60,7 +68,7 @@ export function createMonitor({
     }
     view.notice?.(s.exclusionsBroken ? EXCLUSIONS_BROKEN_TEXT : null);
     setTray(vm);
-    setBadge(badgeText(s.usage?.percent));
+    setBadge(badgeText(maxPercent(s.volumes)));
   }
 
   const record = (rec) => {
@@ -68,11 +76,11 @@ export function createMonitor({
     store.appendRecord(rec).catch(warn('기록 저장'));
   };
 
-  // df 측정 → 기록 → 알림 판단. 읽기 실패면 알림 판단을 건너뛰고 상태를 그대로 둔다.
+  // df 측정(디스크 목록) → 기록 → 디스크별 알림 판단. 읽기 실패면 알림 판단을 건너뛰고 상태를 그대로 둔다.
   async function sampleUsage() {
-    let usage;
+    let volumes;
     try {
-      usage = await scanner.readUsage();
+      volumes = await scanner.readVolumes();
     } catch (e) {
       if (s.stopped) return;
       s.usageFailed = true;
@@ -80,21 +88,77 @@ export function createMonitor({
       return;
     }
     if (s.stopped) return; // 측정 중에 종료했으면 기록·알림을 남기지 않는다.
-    s.usage = usage;
+    const main = volumes.find((v) => v.main);
+    s.volumes = volumes;
+    s.usage = { totalBytes: main.totalBytes, usedBytes: main.usedBytes, availBytes: main.availBytes, percent: main.percent };
     s.usageFailed = false;
+    // 고른 디스크를 뺐으면 주 디스크로 돌아간다.
+    if (!volumes.some((v) => v.id === s.selectedId)) { s.selectedId = main.id; s.treePath = null; }
     const t = now();
-    record(dfRecord(s.usage, t));
+    record(dfRecord(s.usage, t, volumes.filter((v) => !v.main)));
     const spike = detectSpike(s.history, t);
-    const { state, messages } = evaluateAlerts(s.alertState, { ...s.usage, spike }, { isLaunch: s.launchPending });
-    s.launchPending = false;
+    const { state, messages, launched } = evaluateVolumeAlerts(s.alertState, volumes, { spike, launched: s.launched });
+    s.launched = launched;
     if (JSON.stringify(state) !== JSON.stringify(s.alertState)) {
       s.alertState = state;
-      store.saveState(state).catch(warn('알림 상태 저장'));
+      store.saveState(joinAlertState(state)).catch(warn('알림 상태 저장'));
     }
     for (const m of messages) notify(m);
   }
 
-  async function scan() {
+  // ── 크기 트리: 디스크마다 du -a -d 2. 한 번에 하나씩, 정리 측정이 끝난 뒤에. ──
+  const treeActivity = (id) => {
+    const ts = [s.trees[id]?.t, s.treeAttemptAt[id]].filter(Number.isFinite);
+    return ts.length ? Math.max(...ts) : null;
+  };
+
+  // force: 다시 스캔(기한과 관계없이). 그 밖에는 기한(6시간)이 지났거나 아직 없는 디스크만.
+  function enqueueTrees({ force = false } = {}) {
+    if (s.stopped) return treeRun;
+    for (const v of s.volumes) {
+      if (treeQueue.includes(v.id) || s.treeBusy === v.id) continue;
+      if (force || isDuScanDue(treeActivity(v.id), now())) treeQueue.push(v.id);
+    }
+    if (!treeRun && treeQueue.length) treeRun = runTrees().finally(() => { treeRun = null; });
+    return treeRun;
+  }
+
+  async function runTrees() {
+    while (treeQueue.length && !s.stopped) {
+      if (scanRun) await scanRun.catch(() => {});
+      const id = treeQueue.shift();
+      const vol = s.volumes.find((v) => v.id === id);
+      if (!vol || s.stopped) continue; // 그사이 뺀 디스크
+      const g = gen;
+      const root = vol.main ? home : vol.mount;
+      s.treeBusy = id;
+      s.treeAttemptAt = { ...s.treeAttemptAt, [id]: now() }; // 실패해도 다음 확인 때 바로 다시 돌지 않게
+      refresh();
+      try {
+        const { entries, partial } = await scanner.measureTree(root);
+        if (g !== gen || s.stopped) continue; // 멈추기 전에 시작한 측정은 반영하지 않는다.
+        s.trees = { ...s.trees, [id]: { t: now(), root, partial: Boolean(partial), tree: buildTree(entries, root) } };
+        const { [id]: _, ...rest } = s.treeFailed;
+        s.treeFailed = rest;
+        store.saveTrees(s.trees).catch(warn('크기 트리 저장'));
+      } catch (e) {
+        warn('크기 트리')(e);
+        if (g === gen) s.treeFailed = { ...s.treeFailed, [id]: true };
+      } finally {
+        if (s.treeBusy === id) s.treeBusy = null;
+      }
+      refresh();
+    }
+  }
+
+  // 정리 측정(du -sk). 진행 중이면 그 측정을 기다린다.
+  function scan() {
+    if (s.stopped) return Promise.resolve();
+    if (!scanRun) scanRun = runScan().finally(() => { scanRun = null; });
+    return scanRun;
+  }
+
+  async function runScan() {
     if (s.scanning || s.stopped) return;
     s.scanning = true;
     const startedAt = now();
@@ -126,7 +190,7 @@ export function createMonitor({
 
   const scheduleTick = () => {
     const g = gen;
-    schedule(() => tick(g), nextIntervalMs(s.usage?.percent ?? 0));
+    schedule(() => tick(g), nextIntervalMs(maxPercent(s.volumes) ?? 0)); // 감시 중인 디스크 중 가장 높은 사용률 기준
   };
 
   async function tick(g = gen) {
@@ -137,6 +201,7 @@ export function createMonitor({
       refresh();
       // du는 오래 걸리므로 기다리지 않는다. 끝나면 scan()이 다시 그린다.
       if (!s.scanning && isDuScanDue(duActivity(), now())) scan().catch(warn('du'));
+      enqueueTrees()?.catch(warn('크기 트리')); // 새로 꽂은 디스크·기한이 지난 트리
     } catch (e) {
       warn('tick')(e);
     } finally {
@@ -176,7 +241,23 @@ export function createMonitor({
     onReveal: (path) => reveal(path),
     onAddExclusion: (path) => updateExclusions(addExclusion(s.exclusions, path, home)),
     onRemoveExclusion: (path) => updateExclusions(removeExclusion(s.exclusions, path, home)),
-    onRescan: () => scan(),
+    async onRescan() {
+      const scanning = scan();
+      const trees = enqueueTrees({ force: true });
+      await scanning;
+      await trees;
+    },
+    onSelectVolume(id) {
+      if (!s.volumes.some((v) => v.id === id) || id === s.selectedId) return;
+      s.selectedId = id;
+      s.treePath = null;
+      refresh();
+    },
+    // 트리맵에서 폴더로 들어가기(null = 맨 위).
+    onOpenFolder(path) {
+      s.treePath = path ?? null;
+      refresh();
+    },
     onQuit: () => onQuit(),
     async onMinSize(bytes) {
       const minBytes = normalizeMinBytes(bytes);
@@ -188,6 +269,8 @@ export function createMonitor({
     },
     async onTrash() {
       if (s.trashing) return;
+      // 휴지통 이동은 주 디스크 정리 목록에서만. USB 디스크를 고른 동안에는 아무것도 하지 않는다.
+      if (s.selectedId !== MAIN_ID) return;
       // 예외 목록을 읽지 못했으면 무엇이 보호 대상인지 모르므로 아무것도 옮기지 않는다(fail closed).
       if (s.exclusionsBroken) { refresh(); return; }
       s.trashing = true;
@@ -208,7 +291,8 @@ export function createMonitor({
   };
 
   async function start() {
-    s.alertState = await store.loadState();
+    s.alertState = splitAlertState(await store.loadState());
+    try { s.trees = await store.loadTrees(); } catch (e) { warn('크기 트리 읽기')(e); }
     s.history = await store.loadHistory();
     s.entries = latestDuEntries(s.history);
     await resolveCheckExclusions();
@@ -218,8 +302,10 @@ export function createMonitor({
     refresh();
     // du는 몇 분 걸릴 수 있으므로 df 감시를 먼저 예약한다.
     const scanning = isDuScanDue(duActivity(), now()) ? scan() : null;
+    const trees = enqueueTrees();
     scheduleTick();
     await scanning;
+    await trees;
   }
 
   // 창을 열 때(트레이 "앱 열기"): 마지막 du 활동이 1시간보다 오래됐으면 스캔한다.
@@ -228,7 +314,7 @@ export function createMonitor({
   }
 
   // 종료: 감시를 멈춘다(돌고 있는 du는 끝나도 반영하지 않는다).
-  function stop() { s.stopped = true; gen += 1; }
+  function stop() { s.stopped = true; gen += 1; treeQueue.length = 0; }
 
   // 다시 시작: 화면을 처음부터 그리고 바로 한 번 확인한 뒤 예약을 이어 간다.
   async function resume() {

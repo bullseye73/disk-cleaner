@@ -5,8 +5,12 @@ const DAY_MS = 86400e3;
 
 export const USAGE_ERROR_TEXT = '디스크 사용량을 읽지 못했습니다';
 
-export const dfRecord = (usage, t) =>
-  ({ t, kind: 'df', percent: usage.percent, usedBytes: usage.usedBytes, availBytes: usage.availBytes });
+// 기존 필드는 주 디스크. 다른 디스크가 있으면 vols에 { id, percent, usedBytes } 로 붙인다(없으면 예전 모양).
+export function dfRecord(usage, t, others = []) {
+  const rec = { t, kind: 'df', percent: usage.percent, usedBytes: usage.usedBytes, availBytes: usage.availBytes };
+  if (others.length) rec.vols = others.map((v) => ({ id: v.id, percent: v.percent, usedBytes: v.usedBytes }));
+  return rec;
+}
 
 export const duRecord = (entries, t) => ({ t, kind: 'du', entries });
 
@@ -87,7 +91,15 @@ export function permissionPlan(states) {
 export const isCompactDue = (lastAt, now) => lastAt == null || now - lastAt >= DAY_MS;
 
 // 전체 다시 그리기가 필요한지 판단하는 키. df 갱신(usage·history)은 포함하지 않는다.
-export const renderKey = ({ candidates, selection, exclusions, lastResult, minBytes = null, hidden = null }) => JSON.stringify([
+// 디스크 목록(id·이름), 고른 디스크·폴더, 트리 측정 상태도 넣는다. 사용률은 넣지 않는다(updateLive가 맡는다).
+export const renderKey = ({ candidates, selection, exclusions, lastResult, minBytes = null, hidden = null,
+  volumes = [], selectedId = null, treePath = null, treeBusy = null, trees = {}, treeFailed = {} }) => JSON.stringify([
+  volumes.map((v) => [v.id, v.name]),
+  selectedId,
+  treePath,
+  treeBusy,
+  Object.entries(trees).map(([id, r]) => [id, r.t, r.partial]).sort(),
+  Object.keys(treeFailed).filter((id) => treeFailed[id]).sort(),
   allOf(candidates).map((c) => [c.path, c.bytes, c.growthBytes ?? null, c.locked, c.tier]),
   [...selection].sort(),
   exclusions,
@@ -97,7 +109,7 @@ export const renderKey = ({ candidates, selection, exclusions, lastResult, minBy
 ]);
 
 export const withUsageError = (vm, failed) =>
-  (failed ? { ...vm, header: { ...vm.header, freeText: USAGE_ERROR_TEXT } } : vm);
+  (failed ? { ...vm, usageError: USAGE_ERROR_TEXT, header: { ...vm.header, freeText: USAGE_ERROR_TEXT } } : vm);
 
 export const trashCandidates = (candidates, selection) =>
   allOf(candidates).map((c) => ({ ...c, checked: selection.has(c.path) }));

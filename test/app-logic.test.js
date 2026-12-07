@@ -188,3 +188,28 @@ test('dedupe.reset: 같은 값도 다시 부른다', async () => {
   await f(1);
   assert.deepEqual(seen, [1, 1]);
 });
+
+test('dfRecord: 주 디스크 외 디스크가 있으면 vols를 붙인다(없으면 예전 모양)', () => {
+  const others = [{ id: 'U1', percent: 92, usedBytes: 9, availBytes: 1, name: 'x' }];
+  assert.deepEqual(dfRecord(usage, 5, others), { t: 5, kind: 'df', percent: 75, usedBytes: 75, availBytes: 25, vols: [{ id: 'U1', percent: 92, usedBytes: 9 }] });
+  assert.deepEqual(dfRecord(usage, 5, []), { t: 5, kind: 'df', percent: 75, usedBytes: 75, availBytes: 25 });
+});
+
+test('renderKey: 디스크 목록·고른 디스크·폴더·트리 상태가 바뀌면 달라지고, 사용률만 바뀌면 그대로', () => {
+  const b = { candidates: { recommended: [], review: [] }, selection: new Set(), exclusions: [], lastResult: null };
+  const v = (percent) => [{ id: 'main', name: 'Macintosh HD', percent }, { id: 'U1', name: 'A', percent }];
+  const k = renderKey({ ...b, volumes: v(50) });
+  assert.equal(renderKey({ ...b, volumes: v(51) }), k);
+  assert.notEqual(renderKey({ ...b, volumes: v(50).slice(0, 1) }), k);
+  assert.notEqual(renderKey({ ...b, volumes: v(50), selectedId: 'U1' }), k);
+  assert.notEqual(renderKey({ ...b, volumes: v(50), treePath: '/x' }), k);
+  assert.notEqual(renderKey({ ...b, volumes: v(50), treeBusy: 'main' }), k);
+  assert.notEqual(renderKey({ ...b, volumes: v(50), trees: { main: { t: 1, partial: false } } }), k);
+  assert.notEqual(renderKey({ ...b, volumes: v(50), treeFailed: { U1: true } }), k);
+});
+
+test('withUsageError: usageError 문구도 담는다', () => {
+  const vm = withUsageError({ header: { freeText: 'x' } }, true);
+  assert.equal(vm.usageError, USAGE_ERROR_TEXT);
+  assert.equal(withUsageError({ header: {} }, false).usageError, undefined);
+});

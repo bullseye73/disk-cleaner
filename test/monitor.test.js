@@ -11,15 +11,26 @@ const RULES = { rules: [{ pattern: '~/.npm/_cacache', tier: 'safe', label: 'npm 
 const NOW = 1_800_000_000_000;
 const usageAt = (percent) => ({ totalBytes: 100 * GiB, usedBytes: percent * GiB, availBytes: (100 - percent) * GiB, percent });
 
-function setup({ readUsage, minBytes, measure, rules = RULES, resolveExclusions, exclusionsBroken, saveExclusionsError, usages = [usageAt(94)], history = [], state = initialAlertState(), entries = [{ path: NPM, bytes: 2 * GiB }], trashResult, measureError, clock = { t: NOW } } = {}) {
-  const calls = { notify: [], full: [], live: [], tray: [], badge: [], measure: 0, readUsage: 0, saveState: [], saveExclusions: [], saveSettings: [], append: [], compact: 0, trash: [], scheduled: [], notice: [] };
+const mainV = (u) => ({ id: 'main', name: 'Macintosh HD', mount: '/System/Volumes/Data', device: '/dev/disk3s1', bus: 'internal', main: true, ...u });
+const usbV = (percent, o = {}) => ({ id: 'U1', name: 'HDD_1T', mount: '/Volumes/HDD_1T', device: '/dev/disk5s1', bus: 'usb', main: false, ...usageAt(percent), ...o });
+const asVolumes = (u) => (Array.isArray(u) ? u : [mainV(u)]);
+
+function setup({ trees, measureTree, readUsage, minBytes, measure, rules = RULES, resolveExclusions, exclusionsBroken, saveExclusionsError, usages = [usageAt(94)], history = [], state = initialAlertState(), entries = [{ path: NPM, bytes: 2 * GiB }], trashResult, measureError, clock = { t: NOW } } = {}) {
+  const calls = { trees: [], saveTrees: [], notify: [], full: [], live: [], tray: [], badge: [], measure: 0, readUsage: 0, saveState: [], saveExclusions: [], saveSettings: [], append: [], compact: 0, trash: [], scheduled: [], notice: [] };
   const queue = [...usages];
   const scanner = {
-    async readUsage() { calls.readUsage++; if (readUsage) return readUsage(); const u = queue.length > 1 ? queue.shift() : queue[0]; if (u instanceof Error) throw u; return u; },
+    async readVolumes() { calls.readUsage++; if (readUsage) return asVolumes(await readUsage()); const u = queue.length > 1 ? queue.shift() : queue[0]; if (u instanceof Error) throw u; return asVolumes(u); },
+    async measureTree(root) {
+      calls.trees.push(root);
+      if (measureTree) return measureTree(root);
+      return { entries: [{ path: `${root}/a`, bytes: GiB }, { path: root, bytes: 2 * GiB }], partial: false };
+    },
     async measure() { calls.measure++; if (measureError) throw measureError; return measure ? measure() : { entries }; },
   };
   const store = {
     async loadState() { return state; },
+    async loadTrees() { return trees ?? {}; },
+    async saveTrees(t) { calls.saveTrees.push(t); },
     async loadHistory() { return history; },
     async appendRecord(r) { calls.append.push(r); },
     async compactHistory() { calls.compact++; },
@@ -354,4 +365,145 @@ test('최소 크기: 선택지 밖 값은 기본값으로 바꾼다', async () =
   await lastFull(calls).handlers.onMinSize(7);
   assert.equal(lastFull(calls).vm.minSize.options.find((o) => o.selected).label, '500MB');
   assert.deepEqual(calls.saveSettings.at(-1), { minBytes: 500 * MiB });
+});
+
+// ── 여러 디스크 ──
+const USB = '/Volumes/HDD_1T';
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+test('여러 디스크: USB 알림은 이름을 앞에, 상태는 volumes에, 기록은 vols에, 메뉴바·배지·간격은 가장 높은 사용률', async () => {
+  const { m, calls } = setup({ usages: [[mainV(usageAt(70)), usbV(92)]] });
+  await m.start();
+  assert.deepEqual(calls.notify, ['HDD_1T: 디스크 사용률 92% — 90%를 넘었습니다. 여유 8.0GB. 앱에서 정리할 수 있습니다.']);
+  assert.deepEqual(calls.saveState.at(-1), { notifiedLevel: 0, spikeActive: false, volumes: { U1: { notifiedLevel: 90, spikeActive: false } } });
+  assert.deepEqual(calls.append[0].vols, [{ id: 'U1', percent: 92, usedBytes: 92 * GiB }]);
+  assert.equal(calls.tray.at(-1), '92%');
+  assert.equal(calls.badge.at(-1), '92%');
+  assert.equal(calls.scheduled.at(-1).ms, 10000);
+  assert.deepEqual(lastFull(calls).vm.disks.map((d) => d.name), ['Macintosh HD', 'HDD_1T']);
+});
+
+test('여러 디스크: 저장된 volumes 상태를 이어 받아 같은 단계는 다시 알리지 않는다(실행 시 알림은 디스크마다 한 번)', async () => {
+  const state = { notifiedLevel: 0, spikeActive: false, volumes: { U1: { notifiedLevel: 90, spikeActive: false } } };
+  const { m, calls } = setup({ state, usages: [[mainV(usageAt(70)), usbV(92)]] });
+  await m.start();
+  assert.equal(calls.notify.length, 1, '실행 시 알림');
+  await calls.scheduled.at(-1).fn();
+  assert.equal(calls.notify.length, 1);
+});
+
+test('크기 트리: 정리 측정이 끝난 뒤 디스크마다 하나씩(홈, USB 마운트) 재고 저장한다, 다음 확인 때는 다시 재지 않는다', async () => {
+  const { m, calls } = setup({ usages: [[mainV(usageAt(70)), usbV(50)]] });
+  await m.start();
+  assert.deepEqual(calls.trees, [HOME, USB]);
+  const saved = calls.saveTrees.at(-1);
+  assert.deepEqual(Object.keys(saved).sort(), ['U1', 'main']);
+  assert.equal(saved.main.root, HOME);
+  assert.equal(saved.U1.tree.bytes, 2 * GiB);
+  assert.equal(lastFull(calls).vm.sizes.tiles[0].name, 'a');
+  await calls.scheduled.at(-1).fn();
+  assert.deepEqual(calls.trees, [HOME, USB]);
+});
+
+test('크기 트리: 정리 측정(du)이 도는 동안에는 시작하지 않는다(한 번에 하나)', async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const { m, calls } = setup({ measure: async () => { await gate; return { entries: [] }; } });
+  const started = m.start();
+  await flush(); await flush();
+  assert.equal(calls.trees.length, 0);
+  release();
+  await started;
+  assert.deepEqual(calls.trees, [HOME]);
+});
+
+test('크기 트리: trees.json이 6시간 안이면 재지 않고, 다시 스캔하면 모두 다시 잰다', async () => {
+  const fresh = { main: { t: NOW - 3600e3, root: HOME, partial: false, tree: { name: 'u', path: HOME, bytes: 1, children: [] } } };
+  const { m, calls } = setup({ trees: fresh });
+  await m.start();
+  assert.deepEqual(calls.trees, []);
+  assert.equal(lastFull(calls).vm.sizes.status.endsWith('측정'), true);
+  await lastFull(calls).handlers.onRescan();
+  assert.deepEqual(calls.trees, [HOME]);
+});
+
+test('크기 트리: 실패하면 "측정 실패", 다음 확인 때 바로 다시 돌지 않고 루프는 계속된다', async () => {
+  const orig = console.warn; console.warn = () => {};
+  try {
+    const { m, calls } = setup({ measureTree: async () => { throw new Error('du 출력이 없습니다'); } });
+    await m.start();
+    assert.equal(lastFull(calls).vm.sizes.status, '측정 실패');
+    await calls.scheduled.at(-1).fn();
+    assert.equal(calls.trees.length, 1);
+    assert.equal(calls.scheduled.length, 2);
+  } finally { console.warn = orig; }
+});
+
+test('크기 트리: 시간 제한에 걸린 측정은 일부만 측정으로 표시', async () => {
+  const { m, calls } = setup({ measureTree: async (root) => ({ entries: [{ path: `${root}/a`, bytes: GiB }], partial: true }) });
+  await m.start();
+  assert.equal(lastFull(calls).vm.sizes.partial, true);
+  assert.equal(calls.saveTrees.at(-1).main.partial, true);
+});
+
+test('USB 디스크: 나중에 꽂으면 그때 트리를 재고, 빼면 목록에서 사라지며 고른 디스크는 주 디스크로', async () => {
+  const { m, calls } = setup({ usages: [usageAt(70), [mainV(usageAt(70)), usbV(40)], usageAt(70)] });
+  await m.start();
+  assert.deepEqual(calls.trees, [HOME]);
+  await calls.scheduled.at(-1).fn();
+  await flush();
+  assert.deepEqual(calls.trees, [HOME, USB]);
+  lastFull(calls).handlers.onSelectVolume('U1');
+  assert.equal(lastFull(calls).vm.sizes.title, 'HDD_1T 전체 크기');
+  await calls.scheduled.at(-1).fn();
+  const vm = lastFull(calls).vm;
+  assert.deepEqual(vm.disks.map((d) => d.id), ['main']);
+  assert.equal(vm.sizes.title, 'Macintosh HD 홈 폴더 크기');
+});
+
+test('USB 디스크를 고르면 정리 목록이 사라지고 휴지통 이동도 하지 않는다', async () => {
+  const { m, calls } = setup({ usages: [[mainV(usageAt(94)), usbV(50)]] });
+  await m.start();
+  const h = lastFull(calls).handlers;
+  h.onSelectVolume('U1');
+  assert.equal(lastFull(calls).vm.showCleanup, false);
+  await h.onTrash();
+  assert.equal(calls.trash.length, 0);
+  h.onSelectVolume('main');
+  assert.equal(lastFull(calls).vm.showCleanup, true);
+  await lastFull(calls).handlers.onTrash();
+  assert.equal(calls.trash.length, 1);
+  assert.deepEqual(calls.trash[0].cands.map((c) => c.path), [NPM]);
+});
+
+test('폴더 열기: 트리맵에서 들어가고 경로 줄로 나온다', async () => {
+  const { m, calls } = setup({ measureTree: async (root) => ({ entries: [{ path: `${root}/a/b`, bytes: GiB }, { path: `${root}/a`, bytes: GiB }, { path: root, bytes: GiB }], partial: false }) });
+  await m.start();
+  const h = lastFull(calls).handlers;
+  assert.equal(lastFull(calls).vm.sizes.tiles[0].drill, true);
+  h.onOpenFolder(`${HOME}/a`);
+  assert.equal(lastFull(calls).vm.sizes.folder, `${HOME}/a`);
+  assert.deepEqual(lastFull(calls).vm.sizes.tiles.map((t) => t.name), ['b']);
+  h.onOpenFolder(null);
+  assert.equal(lastFull(calls).vm.sizes.folder, HOME);
+});
+
+test('stop: 멈추기 전에 시작한 트리 측정은 다시 시작한 뒤 끝나도 반영하지 않는다', async () => {
+  let release;
+  let gated = false;
+  const measureTree = (root) => (gated ? new Promise((r) => { release = () => r({ entries: [{ path: root, bytes: 9 * GiB }], partial: false }); })
+    : { entries: [{ path: root, bytes: GiB }], partial: false });
+  const { m, calls } = setup({ measureTree });
+  await m.start();
+  gated = true;
+  const p = lastFull(calls).handlers.onRescan();
+  await flush(); await flush();
+  m.stop();
+  await m.resume();
+  const saves = calls.saveTrees.length;
+  release();
+  await p;
+  await flush();
+  assert.equal(calls.saveTrees.length, saves);
+  assert.equal(lastFull(calls).vm.disks[0].segments.at(-1).bytes, (94 - 1) * GiB, "예전 트리(1GB) 그대로");
 });
