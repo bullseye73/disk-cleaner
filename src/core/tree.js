@@ -2,6 +2,8 @@
 import { GiB } from './format.js';
 
 const MiB = 1024 ** 2;
+// 저장 형식 버전. 2: UTF-8 로케일로 잰 트리(1은 한글 이름이 ?로 깨졌을 수 있어 버리고 다시 잰다).
+export const TREE_FORMAT = 2;
 export const TREE_TOP = 12; // 레벨마다 보여 줄 큰 항목 수. 나머지는 한 덩어리로 묶는다.
 
 // 큰 순서. min 이상이면 그 구간.

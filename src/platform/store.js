@@ -2,6 +2,7 @@ import { normalizePath, lockedExclusions, pathKey } from '../core/paths.js';
 import { pruneHistory } from '../core/growth.js';
 import { initialAlertState } from '../core/alerts.js';
 import { normalizeMinBytes } from '../core/threshold.js';
+import { TREE_FORMAT } from '../core/tree.js';
 
 const isMissing = (e) => e?.code === 'ENOENT' || /^ENOENT/.test(String(e?.message ?? e));
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -180,11 +181,11 @@ export function createStore({ fs, home, defaultRules, now = () => Date.now() }) 
 
   const saveSettings = ({ minBytes }) => writeJson('settings.json', { minBytes: normalizeMinBytes(minBytes) });
 
-  // 크기 트리: { [디스크 id]: { t, root, partial, tree } }. 형식이 틀린 항목은 버리고, 깨진 파일은 빈 값(다음 측정이 덮어쓴다).
+  // 크기 트리: { [디스크 id]: { v, t, root, partial, tree } }. 형식이 틀린 항목은 버리고, 깨진 파일은 빈 값(다음 측정이 덮어쓴다).
   async function loadTrees() {
     const r = await readJson('trees.json', isObject);
     const out = {};
-    for (const [id, rec] of Object.entries(r.value ?? {})) if (isTreeRecord(rec)) out[id] = rec;
+    for (const [id, rec] of Object.entries(r.value ?? {})) if (isTreeRecord(rec) && rec.v === TREE_FORMAT) out[id] = rec; // 예전 형식은 다시 잰다
     return out;
   }
 

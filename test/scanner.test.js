@@ -249,3 +249,12 @@ test('runCommand: 바이트 조각 사이에서 잘린 한글도 깨지지 않�
   const strs = createFakeExec([{ match: () => true, chunks: ['가', '나'] }]);
   assert.equal((await runCommand(strs, 'x', [], { timeoutMs: 1000 })).stdout, '가나');
 });
+
+test('runCommand: 명령은 UTF-8 로케일로 실행한다(없으면 macOS du·find가 한글 이름을 ?로 바꾼다)', async () => {
+  const exec = createFakeExec([{ match: () => true, stdout: '' }]);
+  await runCommand(exec, '/usr/bin/du', ['-k'], { timeoutMs: 1000 });
+  const env = exec.spawnOpts[0]?.env ?? {};
+  assert.match(env.LC_ALL ?? '', /UTF-8$/);
+  assert.match(env.LANG ?? '', /UTF-8$/);
+  assert.ok(env.PATH, '환경을 통째로 바꾸는 경우에도 PATH는 남긴다');
+});

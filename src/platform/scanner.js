@@ -10,6 +10,9 @@ const DF_TIMEOUT_MS = 30000;
 const DISKUTIL_TIMEOUT_MS = 10000;
 const TREE_TIMEOUT_MS = 10 * 60e3;
 // 명령은 모두 절대 경로로 부른다(PATH에 따라 다른 df·du가 잡히지 않게).
+// 명령 환경: UTF-8 로케일. 앱이 띄운 프로세스에는 로케일이 없어(C) macOS du·find가 한글 등 비ASCII 이름을 ?로 바꿔 쓴다.
+// 환경을 통째로 바꾸는 플랫폼에서도 동작하도록 PATH를 함께 넣는다(명령은 모두 절대 경로).
+export const COMMAND_ENV = Object.freeze({ LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8', PATH: '/usr/bin:/bin:/usr/sbin:/sbin' });
 export const DF = '/bin/df';
 export const DISKUTIL = '/usr/sbin/diskutil';
 const DISKUTIL_RETRY_MS = 5 * 60e3; // 실패한 diskutil은 이만큼 다시 묻지 않는다(망가진 디스크가 매 확인을 늦추지 않게)
@@ -43,7 +46,7 @@ export function runCommand(childProcess, cmd, args, { timeoutMs = DU_TIMEOUT_MS 
     };
     let child;
     try {
-      child = childProcess.spawn(cmd, args);
+      child = childProcess.spawn(cmd, args, { env: COMMAND_ENV });
     } catch (err) {
       return resolve({ stdout: '', stderr: err.message, code: null, timedOut: false });
     }

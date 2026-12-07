@@ -1,7 +1,7 @@
 // 감시 루프와 화면 상태. desktop API는 콜백으로 주입받아 Node에서 가짜로 테스트한다.
 import { nextIntervalMs, isDuScanDue } from '../core/alerts.js';
 import { MAIN_ID, evaluateVolumeAlerts, splitAlertState, joinAlertState, maxPercent } from '../core/volumes.js';
-import { buildTree, pruneTrees } from '../core/tree.js';
+import { buildTree, pruneTrees, TREE_FORMAT } from '../core/tree.js';
 import { findGrowth, detectSpike, pruneHistory } from '../core/growth.js';
 import { classify } from '../core/rules.js';
 import { applyMinSize, normalizeMinBytes } from '../core/threshold.js';
@@ -160,7 +160,7 @@ export function createMonitor({
         const { entries, partial } = await treeMeasure.finally(() => { treeMeasure = null; });
         // 멈추기 전에 시작한 측정, 측정 중에 뺀 디스크의 측정은 버리고 시도로도 치지 않는다(다음에 다시 잰다).
         if (g !== gen || s.stopped || !s.volumes.some((v) => v.id === id)) { forgetAttempt(id); continue; }
-        s.trees = { ...s.trees, [id]: { t: now(), root, partial: Boolean(partial), tree: buildTree(entries, root) } };
+        s.trees = { ...s.trees, [id]: { v: TREE_FORMAT, t: now(), root, partial: Boolean(partial), tree: buildTree(entries, root) } };
         const { [id]: _, ...rest } = s.treeFailed;
         s.treeFailed = rest;
         store.saveTrees(s.trees).catch(warn('크기 트리 저장'));

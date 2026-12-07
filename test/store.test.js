@@ -243,9 +243,9 @@ test('trees.json: 없으면 빈 객체, 저장 후 읽기, 깨졌거나 형식�
   const { fs, store } = mk();
   assert.deepEqual(await store.loadTrees(), {});
   const tree = { name: 'u', path: home, bytes: 5, children: [] };
-  await store.saveTrees({ main: { t: 1, root: home, partial: false, tree } });
-  assert.deepEqual(await store.loadTrees(), { main: { t: 1, root: home, partial: false, tree } });
-  fs.files[`${dir}/trees.json`] = JSON.stringify({ a: { t: 1, root: '/x', partial: true, tree }, b: { t: 'x' }, c: 5 });
+  await store.saveTrees({ main: { v: 2, t: 1, root: home, partial: false, tree } });
+  assert.deepEqual(await store.loadTrees(), { main: { v: 2, t: 1, root: home, partial: false, tree } });
+  fs.files[`${dir}/trees.json`] = JSON.stringify({ a: { v: 2, t: 1, root: '/x', partial: true, tree }, b: { t: 'x' }, c: 5 });
   assert.deepEqual(Object.keys(await store.loadTrees()), ['a']);
   fs.files[`${dir}/trees.json`] = '{bad';
   assert.deepEqual(await store.loadTrees(), {});
@@ -258,3 +258,10 @@ test('예전 state.json(volumes 없음)도 그대로 읽고, volumes가 있으�
   await store.saveState({ notifiedLevel: 0, spikeActive: false, volumes: vols });
   assert.deepEqual((await store.loadState()).volumes, vols);
 });
+
+test('trees.json: 예전 형식(v 없음, 한글이 ?로 깨졌을 수 있음)은 버려 다시 재게 한다', quiet(async () => {
+  const { fs, store } = mk();
+  const tree = { name: 'u', path: home, bytes: 5, children: [{ name: '????', path: `${home}/????`, bytes: 5, children: [] }] };
+  fs.files[`${dir}/trees.json`] = JSON.stringify({ main: { t: 1, root: home, partial: false, tree } });
+  assert.deepEqual(await store.loadTrees(), {});
+}));

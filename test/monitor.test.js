@@ -624,3 +624,9 @@ test('크기 트리 정리: 디스크를 뺀 시각을 마지막으로 본 시�
   assert.ok(calls.saveTrees.at(-1).U1, '뺀 지 30일이 안 된 디스크 트리는 남긴다');
   assert.equal(calls.saveTrees.at(-1).U1.seen, NOW + 20 * 3600e3);
 });
+
+test('크기 트리: 저장하는 트리에는 형식 버전(v: 2)을 붙인다', async () => {
+  const { m, calls } = setup();
+  await m.start();
+  assert.equal(calls.saveTrees.at(-1).main.v, 2);
+});

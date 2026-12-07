@@ -72,10 +72,13 @@ export function createFakeFs(initial = {}) {
  */
 export function createFakeExec(responses = []) {
   const calls = [];
+  const spawnOpts = []; // 호출마다 넘긴 spawn 옵션(calls와 같은 순서)
   return {
     calls,
-    spawn(cmd, args = []) {
+    spawnOpts,
+    spawn(cmd, args = [], opts) {
       calls.push({ cmd, args });
+      spawnOpts.push(opts);
       const res = responses.find((r) => r.match(cmd, args));
       const h = { out: [], err: [], exit: [], close: [], error: [] };
       const emit = (ev, ...a) => h[ev].forEach((cb) => cb(...a));
