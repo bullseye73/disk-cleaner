@@ -137,7 +137,7 @@ export const TREEMAP = { w: 488, h: 200 };
 
 // 하위가 있는 타일만 눌러 들어간다(› 표시). 위치는 비율(%)로 넣어 폭이 달라도 맞는다.
 export function buildTreemap(tiles, onOpen) {
-  const box = h('div', { class: 'treemap', role: 'list' });
+  const box = h('ul', { class: 'treemap', 'aria-label': '폴더 크기' });
   for (const t of squarify(tiles, { x: 0, y: 0, ...TREEMAP })) {
     const it = t.item;
     const pct = (v, total) => `${((v / total) * 100).toFixed(3)}%`;
@@ -147,10 +147,11 @@ export function buildTreemap(tiles, onOpen) {
       h('span', { class: 'tile-name', text: it.drill ? `${it.name} ›` : it.name }),
       h('span', { class: 'tile-size', text: it.sizeText }),
     ] : [];
-    const props = { class: `tile band-${it.band}${it.drill ? ' drill' : ''}`, style, title: `${it.name} ${it.sizeText}`, role: 'listitem' };
-    box.append(it.drill
-      ? h('button', { ...props, type: 'button', 'aria-label': `${it.name} ${it.sizeText} 열기`, onClick: () => onOpen(it.path) }, kids)
-      : h('div', props, kids));
+    // 목록 항목(li)이 자리와 색을 갖고, 안에 내용(들어갈 수 있으면 button)을 둔다.
+    const body = it.drill
+      ? h('button', { class: 'tile-body drill', type: 'button', title: `${it.name} ${it.sizeText}`, 'aria-label': `${it.name} ${it.sizeText} 열기`, onClick: () => onOpen(it.path) }, kids)
+      : h('div', { class: 'tile-body', title: `${it.name} ${it.sizeText}` }, [...kids, showText ? null : h('span', { class: 'sr-only', text: `${it.name} ${it.sizeText}` })]);
+    box.append(h('li', { class: `tile band-${it.band}`, style }, [body]));
   }
   return box;
 }

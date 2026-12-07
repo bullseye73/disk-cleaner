@@ -1,9 +1,9 @@
-// 520x760 창에 맞춘 조밀한 스타일. 파스텔 팔레트(크기 구간 색)와 밝은/어두운 모드는 CSS 변수로 전환한다.
+// 520x760 창에 맞춘 조밀한 스타일. 흰 글자를 얹는 버튼은 강조색의 진한 톤(--accent-strong, 흰 글자 5.5:1)을 쓴다. 파스텔 팔레트(크기 구간 색)와 밝은/어두운 모드는 CSS 변수로 전환한다.
 // 어두운 모드의 파스텔은 같은 색상·채도에서 명도만 낮춘 값이다(글자는 밝은 잉크로 바꿔 대비 4.5:1 이상).
 export const STYLES = `
 :root {
   --bg: #f6f7f7; --surface: #ffffff; --ink: #26323A; --muted: #5f6b70; --line: #e2e4e1;
-  --accent: #3E8E7E; --accent-ink: #ffffff; --ok: #3E8E7E; --hover: #eef1ef; --shadow: 0 6px 20px rgba(38,50,58,.14);
+  --accent: #3E8E7E; --accent-strong: #2F7466; --accent-text: #2F7466; --accent-ink: #ffffff; --ok: #3E8E7E; --hover: #eef1ef; --shadow: 0 6px 20px rgba(38,50,58,.14);
   --warn: #E0A458; --danger: #D9707A; --warn-ink: #815318; --danger-ink: #a12b36;
   --band-xl: #A7C7E7; --band-l: #B5E3D0; --band-m: #F7D9B0; --band-s: #E4DAF3; --band-other: #D9D6CF; --track: #EFEDE8;
   --tile-ink: #26323A;
@@ -13,7 +13,7 @@ export const STYLES = `
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #171b1e; --surface: #1f2529; --ink: #e6ecea; --muted: #97a3a6; --line: #30393d;
-    --accent: #3E8E7E; --accent-ink: #ffffff; --ok: #6fbfae; --hover: #283034; --shadow: 0 6px 20px rgba(0,0,0,.5);
+    --accent: #3E8E7E; --accent-strong: #2F7466; --accent-text: #6fbfae; --accent-ink: #ffffff; --ok: #6fbfae; --hover: #283034; --shadow: 0 6px 20px rgba(0,0,0,.5);
     --warn-ink: #E0A458; --danger-ink: #e48c94;
     --band-xl: #255788; --band-l: #2a6f53; --band-m: #8b560e; --band-s: #522d8b; --band-other: #5b5548; --track: #3c372a;
     --tile-ink: #e6ecea;
@@ -72,7 +72,7 @@ h2 { font-size: 12px; font-weight: 600; margin: 0 0 6px; }
 /* 크기: 경로 줄, 트리맵, 구간 */
 .size-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; min-height: 24px; }
 .crumbs { display: flex; align-items: center; min-width: 0; overflow: hidden; }
-.crumb { background: none; border: 0; padding: 1px 2px; border-radius: 4px; color: var(--accent); white-space: nowrap; }
+.crumb { background: none; border: 0; padding: 1px 2px; border-radius: 4px; color: var(--accent-text); white-space: nowrap; }
 .crumb:hover { background: var(--hover); }
 .crumb + .crumb::before, .crumb.here:not(:first-child)::before { content: "/"; color: var(--muted); margin: 0 4px 0 2px; }
 .crumb.here { color: var(--ink); font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
@@ -80,10 +80,13 @@ h2 { font-size: 12px; font-weight: 600; margin: 0 0 6px; }
 .ghost.small { padding: 2px 8px; font-size: 12px; white-space: nowrap; }
 .treemap { position: relative; height: 200px; border-radius: 8px; overflow: hidden; background: var(--track); }
 .treemap.empty { display: flex; align-items: center; justify-content: center; color: var(--muted); }
-.tile { position: absolute; display: flex; flex-direction: column; justify-content: flex-start; gap: 1px; padding: 5px 6px; border: 0; border-right: 1.5px solid var(--bg); border-bottom: 1.5px solid var(--bg); border-radius: 0; color: var(--tile-ink); text-align: left; overflow: hidden; font-size: 11.5px; line-height: 1.25; cursor: default; }
-.tile.drill { cursor: zoom-in; }
-.tile.drill:hover { filter: brightness(.95); }
-.tile:focus-visible { outline-offset: -3px; }
+.treemap { list-style: none; margin: 0; padding: 0; }
+.tile { position: absolute; border-right: 1.5px solid var(--bg); border-bottom: 1.5px solid var(--bg); overflow: hidden; }
+.tile-body { display: flex; flex-direction: column; justify-content: flex-start; gap: 1px; width: 100%; height: 100%; padding: 5px 6px; border: 0; border-radius: 0; background: none; color: var(--tile-ink); text-align: left; overflow: hidden; font-size: 11.5px; line-height: 1.25; cursor: default; }
+.tile-body.drill { cursor: zoom-in; }
+.tile-body.drill:hover { background: rgba(38,50,58,.06); }
+.tile-body:focus-visible { outline-offset: -3px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .tile-name { font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tile-size { font-variant-numeric: tabular-nums; opacity: .85; }
 .bands { list-style: none; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 8px 0 0; padding: 0; }
@@ -119,13 +122,13 @@ h2 { font-size: 12px; font-weight: 600; margin: 0 0 6px; }
 .min-size .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--surface); }
 .min-size .seg button { background: none; border: 0; padding: 3px 9px; font-size: 12px; font-variant-numeric: tabular-nums; }
 .min-size .seg button + button { border-left: 1px solid var(--line); }
-.min-size .seg button.on { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.min-size .seg button.on { background: var(--accent-strong); color: var(--accent-ink); font-weight: 600; }
 .min-size .seg button:not(.on):hover { background: var(--hover); }
 .hidden-note { color: var(--muted); font-size: 11.5px; }
 .empty-note { color: var(--muted); text-align: center; margin: 24px 0; }
 .result { white-space: pre-wrap; font: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 0 0 12px; }
 .trash-bar { position: sticky; bottom: 0; padding: 8px 0; background: var(--bg); }
-.primary { width: 100%; padding: 10px; border: 0; border-radius: 8px; background: var(--accent); color: var(--accent-ink); font-weight: 700; font-size: 14px; }
+.primary { width: 100%; padding: 10px; border: 0; border-radius: 8px; background: var(--accent-strong); color: var(--accent-ink); font-weight: 700; font-size: 14px; }
 .primary:disabled { background: var(--line); color: var(--muted); cursor: default; }
 .ghost { background: none; border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; }
 .ghost:hover { background: var(--hover); }
