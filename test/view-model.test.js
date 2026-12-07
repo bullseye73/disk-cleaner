@@ -43,17 +43,14 @@ test('기록 500개 → points ≤ 288, 24시간 밖 df/du 제외', () => {
   assert.ok(vm.chart.points.every((p) => p.t >= now - 86_400_000));
   assert.deepEqual(Object.keys(vm.chart.points[0]), ['t', 'percent']);
 });
-test('트레이 메뉴', () => {
+test('요약(팝오버): 정리 가능 합계, 가장 많이 늘어난 폴더, 툴팁', () => {
   const rec = [cand('/Users/me/a', 2 * GiB)];
   const rev = [cand('/Users/me/.hermes', 8 * GiB, { tier: 'growth', growthBytes: 3.9 * GiB }), cand('/Users/me/x', GiB, { tier: 'growth', growthBytes: 1.2 * GiB })];
   const vm = buildViewModel(base({ candidates: { recommended: rec, review: rev } }));
-  const labels = vm.trayMenu.map((m) => m.label);
-  assert.equal(labels[0], 'Macintosh HD 94% (13.0GB 남음)');
-  assert.equal(labels[1], '정리 가능 2.0GB');
-  assert.equal(labels[2], '~/.hermes +3.9GB');
-  assert.deepEqual(vm.trayMenu.slice(-2), [{ label: '앱 열기', action: 'open' }, { label: '종료', action: 'quit' }]);
-  const none = buildViewModel(base());
-  assert.equal(none.trayMenu.length, 4);
+  assert.deepEqual(vm.summary, { cleanableText: '2.0GB', grown: { path: '~/.hermes', growthText: '+3.9GB' } });
+  assert.equal(vm.trayTip, 'Macintosh HD 94% (13.0GB 남음)');
+  assert.equal(buildViewModel(base()).summary.grown, null);
+  assert.equal(vm.trayMenu, undefined);
 });
 test('결과 문구', () => {
   assert.equal(buildViewModel(base()).resultText, null);

@@ -126,6 +126,7 @@ export function diskCard(d, onSelect) {
     h('span', { class: 'ring' }),
     h('span', { class: 'disk-name' }),
     h('span', { class: 'disk-cap' }),
+    h('span', { class: 'disk-free' }),
     h('span', { class: 'disk-bus' }),
   ]);
   return fillDiskCard(card, d);
@@ -138,6 +139,7 @@ export function fillDiskCard(card, d) {
   card.querySelector('.ring').replaceChildren(buildDonut(d));
   card.querySelector('.disk-name').textContent = d.name;
   card.querySelector('.disk-cap').textContent = d.capacityText;
+  card.querySelector('.disk-free').textContent = d.freeText ?? '';
   card.querySelector('.disk-bus').textContent = d.busText;
   return card;
 }

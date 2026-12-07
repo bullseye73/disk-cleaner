@@ -357,5 +357,8 @@ export function createMonitor({
     await tick(gen);
   }
 
-  return { start, handlers, onWindowOpen, refresh, stop, resume };
+  // 화면 모드(팝오버·전체)를 바꿀 때: 내용이 같아도 전체를 다시 그린다.
+  function redraw() { renderedKey = null; refresh(); }
+
+  return { start, handlers, onWindowOpen, refresh, redraw, stop, resume };
 }

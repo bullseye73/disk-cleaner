@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   dfRecord, duRecord, lastDuAt, latestDuEntries, dropPaths, nextSelection, badgeText,
-  trayOptions, permissionPlan, isCompactDue, renderKey, withUsageError, USAGE_ERROR_TEXT, trashCandidates, dedupe,
+  trayOptions, trayClickAction, popoverSize, permissionPlan, isCompactDue, renderKey, withUsageError, USAGE_ERROR_TEXT, trashCandidates, dedupe,
 } from '../src/app/logic.js';
 
 const usage = { totalBytes: 100, usedBytes: 75, availBytes: 25, percent: 75 };
@@ -50,19 +50,17 @@ test('badgeText: 90% 이상이면 사용률, 아니면 빈 문자열', () => {
   assert.equal(badgeText(null), '');
 });
 
-test('trayOptions: vm 제목·메뉴를 tray.set 형식으로, open 항목만 누를 수 있다', () => {
-  let opened = 0;
-  const vm = { trayTitle: '94%', trayMenu: [{ label: '94% · 여유 13GB', action: 'none' }, { label: '앱 열기', action: 'open' }] };
-  const o = trayOptions(vm, 'data:icon', { onOpen: () => opened++ });
+test('trayOptions: 메뉴 없이 누르면 onClick(팝오버), 제목은 가장 높은 사용률, 툴팁은 디스크별 사용률', () => {
+  let clicked = 0;
+  const vm = { trayTitle: '94%', trayTip: 'Macintosh HD 94%, HDD_1T 41%' };
+  const o = trayOptions(vm, 'data:icon', { onClick: () => clicked++ });
   assert.equal(o.icon, 'data:icon');
   assert.equal(o.iconIsTemplate, true);
   assert.equal(o.title, '94%');
-  assert.equal(o.menu.length, 2);
-  assert.equal(o.menu[0].enabled, false);
-  assert.equal(o.menu[0].click, undefined);
-  assert.equal(o.menu[1].enabled, true);
-  o.menu[1].click();
-  assert.equal(opened, 1);
+  assert.equal(o.toolTip, 'Macintosh HD 94%, HDD_1T 41%');
+  assert.equal(o.menu, undefined, '메뉴가 있으면 click이 불리지 않는다');
+  o.click();
+  assert.equal(clicked, 1);
 });
 
 test('permissionPlan: prompt가 있으면 요청 대상 목록을 준다', () => {
@@ -171,13 +169,20 @@ test('shouldScanOnOpen: 스캔 중이 아니고 마지막 du 활동이 1시간�
   assert.equal(shouldScanOnOpen({ lastActivity: null, now: 0, scanning: true }), false);
 });
 
-test('trayOptions: quit 항목은 onQuit을 부른다', () => {
-  let quit = 0;
-  const vm = { trayTitle: '94%', trayMenu: [{ label: '앱 열기', action: 'open' }, { label: '종료', action: 'quit' }] };
-  const o = trayOptions(vm, 'data:icon', { onOpen: () => {}, onQuit: () => quit++ });
-  assert.equal(o.menu[1].enabled, true);
-  o.menu[1].click();
-  assert.equal(quit, 1);
+test('trayClickAction: 보이는 팝오버면 닫고, 아니면 팝오버를 연다. 트레이를 눌러 창이 포커스를 잃고 막 닫혔으면 다시 열지 않는다', () => {
+  assert.equal(trayClickAction({ mode: 'popover', visible: true, now: 1000 }), 'hide');
+  assert.equal(trayClickAction({ mode: 'popover', visible: false, now: 1000 }), 'popover');
+  assert.equal(trayClickAction({ mode: 'full', visible: true, now: 1000 }), 'popover');
+  assert.equal(trayClickAction({ mode: 'popover', visible: false, blurHiddenAt: 800, now: 1000 }), 'none');
+  assert.equal(trayClickAction({ mode: 'popover', visible: false, blurHiddenAt: 100, now: 1000 }), 'popover');
+});
+
+test('popoverSize: 디스크 3개까지 한 줄(칸 150px), 넘으면 줄을 늘린다', () => {
+  assert.deepEqual(popoverSize(1), { width: 340, height: 412 });
+  assert.deepEqual(popoverSize(2), { width: 340, height: 412 });
+  assert.deepEqual(popoverSize(3), { width: 490, height: 412 });
+  assert.deepEqual(popoverSize(4), { width: 490, height: 612 });
+  assert.deepEqual(popoverSize(0), { width: 340, height: 412 });
 });
 
 test('dedupe.reset: 같은 값도 다시 부른다', async () => {

@@ -87,6 +87,7 @@ function diskView(v, { selected, tree }) {
     id: v.id, name: v.name, selected, main: Boolean(v.main),
     percentText: `${v.percent}%`, level: levelOf(v.percent),
     capacityText: `${formatBytes(v.totalBytes)} 중 ${formatBytes(v.availBytes)} 남음`,
+    freeText: `${formatBytes(v.availBytes)} 남음`,
     busText: v.main ? '내장' : 'USB',
     segments: donutSegments(v, tree),
   };
@@ -153,13 +154,12 @@ export function buildViewModel({ volumes: vols, selectedId = MAIN_ID, trees = {}
   const selected = volumes.find((v) => v.id === selectedId) ?? volumes.find((v) => v.main) ?? null;
   const top = maxPercent(volumes);
 
-  const trayMenu = volumes.length
-    ? volumes.map((v) => ({ label: `${v.name} ${v.percent}% (${formatBytes(v.availBytes)} 남음)`, action: 'none' }))
-    : [{ label: '사용률 측정 중', action: 'none' }];
-  trayMenu.push({ label: `정리 가능 ${formatBytes(safeSum)}`, action: 'none' });
-  if (grown) trayMenu.push({ label: `${displayPath(grown.path, home)} +${formatBytes(grown.growthBytes)}`, action: 'none' });
-  trayMenu.push({ label: '앱 열기', action: 'open' });
-  trayMenu.push({ label: '종료', action: 'quit' });
+  // 메뉴바 툴팁과 팝오버 요약.
+  const trayTip = volumes.map((v) => `${v.name} ${v.percent}% (${formatBytes(v.availBytes)} 남음)`).join(', ') || '사용률 측정 중';
+  const summary = {
+    cleanableText: formatBytes(safeSum),
+    grown: grown ? { path: displayPath(grown.path, home), growthText: `+${formatBytes(grown.growthBytes)}` } : null,
+  };
 
   const locked = new Set(lockedExclusions(home).map((p) => pathKey(normalizePath(p, home))));
   return {
@@ -173,7 +173,8 @@ export function buildViewModel({ volumes: vols, selectedId = MAIN_ID, trees = {}
     buttonLabel: picked.length ? `${picked.length}개 ${formatBytes(sum)} 휴지통으로 옮기기` : '선택한 항목 없음',
     buttonDisabled: picked.length === 0 || exclusionsBroken, // 예외 목록이 깨졌으면 휴지통 이동을 막는다.
     trayTitle: top == null ? '—' : `${top}%`,
-    trayMenu,
+    trayTip,
+    summary,
     resultText: resultText(lastResult, home),
     minSize: minSizeView(minBytes, hidden),
     exclusions: exclusions.map((p) => ({ path: p, display: displayPath(p, home), locked: locked.has(pathKey(normalizePath(p, home))) })),

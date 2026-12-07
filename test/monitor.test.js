@@ -630,3 +630,13 @@ test('크기 트리: 저장하는 트리에는 형식 버전(v: 2)을 붙인다'
   await m.start();
   assert.equal(calls.saveTrees.at(-1).main.v, 2);
 });
+
+test('redraw: 화면 모드를 바꿀 때 내용이 같아도 전체를 다시 그린다', async () => {
+  const { m, calls } = setup({ usages: [usageAt(70)] });
+  await m.start();
+  const n = calls.full.length;
+  m.refresh();
+  assert.equal(calls.full.length, n, '같은 내용이면 refresh는 전체를 다시 그리지 않는다');
+  m.redraw();
+  assert.equal(calls.full.length, n + 1);
+});

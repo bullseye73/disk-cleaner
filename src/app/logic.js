@@ -52,19 +52,31 @@ export function nextSelection(prevSelection, prevCandidates, nextCandidates) {
 
 export const badgeText = (percent) => (Number.isFinite(percent) && percent >= 90 ? `${percent}%` : '');
 
-const TRAY_ACTIONS = { open: 'onOpen', quit: 'onQuit' };
-
-export function trayOptions(vm, icon, handlers) {
+// 메뉴바 항목: 메뉴 없이 누르면 onClick(팝오버). 메뉴가 있으면 macOS가 click을 부르지 않는다.
+export function trayOptions(vm, icon, { onClick }) {
   return {
     icon,
     iconIsTemplate: true,
     title: vm.trayTitle,
-    toolTip: 'Disk Cleaner',
-    menu: vm.trayMenu.map((m) => {
-      const click = handlers[TRAY_ACTIONS[m.action]];
-      return click ? { label: m.label, enabled: true, click } : { label: m.label, enabled: false };
-    }),
+    toolTip: (vm.trayTip ?? 'Disk Cleaner').slice(0, 100),
+    click: onClick,
   };
+}
+
+// 트레이를 눌렀을 때: 보이는 팝오버면 닫는다. 트레이를 누르는 순간 창이 포커스를 잃어 막 닫혔다면(blurHiddenAt)
+// 그 누름은 "닫기"였으므로 다시 열지 않는다. 그 밖에는 팝오버로 연다.
+const BLUR_TOGGLE_MS = 400;
+export function trayClickAction({ mode, visible, blurHiddenAt = null, now }) {
+  if (mode === 'popover' && visible) return 'hide';
+  if (mode === 'popover' && blurHiddenAt != null && now - blurHiddenAt < BLUR_TOGGLE_MS) return 'none';
+  return 'popover';
+}
+
+// 팝오버 창 크기: 디스크 카드 칸 150px, 한 줄에 3개까지. 위 막대·요약·버튼 몫이 212px, 카드 줄마다 200px.
+export function popoverSize(diskCount) {
+  const n = Math.max(1, diskCount);
+  const cols = Math.min(n, 3);
+  return { width: Math.max(340, cols * 150 + 40), height: 212 + Math.ceil(n / 3) * 200 };
 }
 
 const FEATURES = [

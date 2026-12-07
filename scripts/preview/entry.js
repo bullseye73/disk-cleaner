@@ -2,6 +2,7 @@
 import { render } from '../../src/ui/render.js';
 import { buildViewModel } from '../../src/ui/view-model.js';
 import { buildTree } from '../../src/core/tree.js';
+import { renderPopover } from '../../src/ui/popover.js';
 const G = 1024 ** 3, M = 1024 ** 2;
 const H = '/Users/me';
 const e = [];
@@ -13,7 +14,7 @@ const history = Array.from({ length: 200 }, (_, i) => ({ t: Date.now() - (200 - 
 const s = { history, volumes: [
   { id: 'main', name: 'Macintosh HD', main: true, percent: 72, totalBytes: 500*G, availBytes: 140*G, usedBytes: 360*G, mount: '/' },
   { id: 'usb1', name: 'HDD_1T', percent: 41, totalBytes: 1000*G, availBytes: 590*G, usedBytes: 410*G, mount: '/Volumes/HDD_1T' } ],
-  selectedId: 'main', treePath: null, trees: { main: { tree, t: Date.now() - 60000 } }, candidates: { recommended: [], review: [] }, selection: new Set(), exclusions: [], home: H };
+  selectedId: 'main', treePath: null, trees: { main: { tree, t: Date.now() - 60000 } }, candidates: { recommended: [{ path: `${H}/Library/Caches`, bytes: 12.3 * G, tier: 'safe', label: '캐시' }], review: [{ path: `${H}/Library/Developer`, bytes: 18 * G, tier: 'growth', growthBytes: 2.1 * G, label: 'Xcode' }] }, selection: new Set(), exclusions: [], home: H };
 const root = document.getElementById('app');
 window.__log = [];
 const handlers = new Proxy({
@@ -21,5 +22,12 @@ const handlers = new Proxy({
   onReveal: (p) => window.__log.push(['reveal', p]),
   onSelectVolume: (id) => { s.selectedId = id; s.treePath = null; draw(); },
 }, { get: (t, k) => t[k] ?? (() => {}) });
-function draw() { render(root, buildViewModel({ ...s, now: Date.now() }), handlers); }
+// ?popover 면 메뉴바 팝오버 화면(?popover&w=340&h=392 처럼 창 크기도 흉내 낸다).
+const q = new URLSearchParams(location.search);
+if (q.has('popover')) { root.style.width = `${q.get('w') ?? 340}px`; root.style.height = `${q.get('h') ?? 412}px`; root.style.outline = '1px dashed #999'; }
+function draw() {
+  const vm = buildViewModel({ ...s, now: Date.now() });
+  if (q.has('popover')) renderPopover(root, vm, { onOpenFull: () => window.__log.push(['full']), onOpenDisk: (id) => window.__log.push(['disk', id]) });
+  else render(root, vm, handlers);
+}
 draw();

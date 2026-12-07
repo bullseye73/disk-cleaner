@@ -43,10 +43,10 @@ test('도넛 조각: 트리가 없으면 사용 중 한 조각, 홈 합계가 �
   assert.ok(Math.abs(d.segments.reduce((s, x) => s + x.fraction, 0) - 10 / 200) < 1e-9, '홈 합계를 사용량에 맞춘다');
 });
 
-test('메뉴바: 가장 높은 사용률, 디스크마다 한 줄, 정리 가능, 앱 열기, 종료', () => {
+test('메뉴바: 제목은 가장 높은 사용률, 툴팁은 디스크마다 사용률과 남은 용량', () => {
   const vm = buildViewModel(base());
   assert.equal(vm.trayTitle, '92%');
-  assert.deepEqual(vm.trayMenu.map((m) => m.label), ['Macintosh HD 75% (50.0GB 남음)', 'HDD_1T 92% (80.0GB 남음)', '정리 가능 0MB', '앱 열기', '종료']);
+  assert.equal(vm.trayTip, 'Macintosh HD 75% (50.0GB 남음), HDD_1T 92% (80.0GB 남음)');
 });
 
 test('그래프: 고른 디스크의 기록(vols), 예전 기록(vols 없음)은 USB에서 건너뛴다', () => {
@@ -127,4 +127,8 @@ test('크기: 타일마다 이 폴더 안 비율, 나머지 묶음 표시, 들�
   assert.deepEqual(top.tiles.map((t) => [t.name, t.shareText, t.rest]), [['Library', '91%', false], ['Downloads', '9%', false], ['.zshrc', '0%', false]]);
   const inLib = buildViewModel(base({ treePath: `${home}/Library` })).sizes;
   assert.deepEqual(inLib.up, { label: '홈', path: null });
+});
+
+test('디스크: 팝오버용 짧은 남은 용량 문구', () => {
+  assert.deepEqual(buildViewModel(base()).disks.map((d) => d.freeText), ['50.0GB 남음', '80.0GB 남음']);
 });

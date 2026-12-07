@@ -1,15 +1,17 @@
 // 시작 흐름: desktop API 얻기 → 설치 안내 또는 창 설정 → 권한 → 감시 시작.
 import { h } from '../ui/components.js';
 import { render, updateLive } from '../ui/render.js';
+import { renderPopover } from '../ui/popover.js';
 import { drawAppIcon, drawTrayIcon } from '../ui/icon.js';
 import { createStore } from '../platform/store.js';
 import { createScanner } from '../platform/scanner.js';
 import { trashSelected, expandExclusions } from '../platform/cleaner.js';
-import { permissionPlan, trayOptions, dedupe } from './logic.js';
+import { permissionPlan, trayOptions, trayClickAction, popoverSize, dedupe } from './logic.js';
 import { createMonitor } from './monitor.js';
 
 // 매번 같은 값이어야 한다(다르면 창을 다시 만들고 페이지가 다시 로드된다).
 const WINDOW_OPTIONS = { titleBarStyle: 'hiddenInset', width: 520, height: 760 };
+const FULL_SIZE = { width: WINDOW_OPTIONS.width, height: WINDOW_OPTIONS.height };
 const warn = (what) => (e) => console.warn(`[disk-cleaner] ${what}: ${e?.message ?? e}`);
 const attempt = (what, fn) => {
   try { return Promise.resolve(fn()).catch(warn(what)); } catch (e) { warn(what)(e); return Promise.resolve(); }
@@ -106,21 +108,28 @@ function createNotice(desktop, onPlan) {
   return { el, update, setMessage };
 }
 
-function createView(root, notice, setNotice) {
+// 화면: 전체(render) 또는 메뉴바 팝오버(renderPopover). 모드는 getMode()로 읽는다.
+function createView(root, notice, setNotice, { getMode, popover }) {
   let busy = false;
+  let last = null; // 마지막으로 받은 vm(팝오버 크기 계산용)
   const applyBusy = () => {
-    const b = root.querySelector('[data-region="header"] .rescan');
+    const b = root.querySelector('.rescan');
     if (b) { b.disabled = busy; b.textContent = busy ? '스캔 중…' : '다시 스캔'; }
   };
   return {
     full(vm, handlers) {
-      render(root, vm, handlers);
-      if (notice) root.querySelector('[data-region="header"]')?.after(notice);
+      last = vm;
+      if (getMode() === 'popover') renderPopover(root, vm, popover);
+      else {
+        render(root, vm, handlers);
+        if (notice) root.querySelector('[data-region="header"]')?.after(notice);
+      }
       applyBusy();
     },
-    live: (vm) => updateLive(root, vm),
+    live: (vm) => { last = vm; updateLive(root, vm); },
     busy(on) { busy = on; applyBusy(); },
     notice: (text) => setNotice?.(text),
+    diskCount: () => last?.disks?.length ?? 1,
   };
 }
 
@@ -147,13 +156,46 @@ export async function boot(root, { defaultRules }) {
   const features = { notifications: plan.notifications, menuBar: plan.menuBar };
   let trayIcon = null;
   let monitor = null;
-  const openWindow = () => {
-    attempt('window.show', () => desktop.window.show());
+  let view = null;
+
+  // ── 창 모드: 전체 화면과 메뉴바 팝오버(작은 창을 메뉴 막대 오른쪽 아래에 붙여 연다). ──
+  const win = { mode: 'full', popoverShown: false, blurHiddenAt: null, fullBounds: null };
+  const hideWindow = () => { win.popoverShown = false; return attempt('window.hide', () => desktop.window.hide()); };
+  const showPopover = async () => {
+    // 전체 화면이 떠 있었으면 그 자리·크기를 기억했다가 "전체 보기" 때 돌려준다.
+    if (win.mode === 'full' && document.visibilityState === 'visible') {
+      try { win.fullBounds = await desktop.window.getBounds(); } catch (e) { warn('window.getBounds')(e); }
+    }
+    win.mode = 'popover';
+    monitor?.redraw();
+    await attempt('window.show', () => desktop.window.show());
+    await attempt('window.place', () => desktop.window.place({ anchor: 'top_right', margin: 8, ...popoverSize(view?.diskCount() ?? 1) }));
+    win.popoverShown = true;
+  };
+  const showFull = async () => {
+    win.mode = 'full';
+    win.popoverShown = false;
+    monitor?.redraw();
+    await attempt('window.show', () => desktop.window.show());
+    if (win.fullBounds) await attempt('window.setBounds', () => desktop.window.setBounds(win.fullBounds));
+    else await attempt('window.place', () => desktop.window.place({ anchor: 'center', ...FULL_SIZE }));
     monitor?.onWindowOpen().catch(warn('창 열기 스캔'));
   };
+  const onTrayClick = () => {
+    const action = trayClickAction({ mode: win.mode, visible: win.popoverShown, blurHiddenAt: win.blurHiddenAt, now: Date.now() });
+    if (action === 'hide') hideWindow();
+    else if (action === 'popover') showPopover().catch(warn('팝오버'));
+  };
+  // 팝오버는 다른 곳을 누르면 닫힌다(메뉴처럼). 트레이를 눌러 닫힌 경우는 trayClickAction이 다시 열지 않게 거른다.
+  window.addEventListener('blur', () => {
+    if (win.mode !== 'popover' || !win.popoverShown) return;
+    win.blurHiddenAt = Date.now();
+    hideWindow();
+  });
+
   // dedupe는 성공한 호출만 기억하므로 실패한 tray.set·setBadge는 다음 갱신 때 다시 시도된다.
-  const setTray = dedupe((vm) => desktop.tray.set(trayOptions(vm, trayIcon ??= drawTrayIcon(), { onOpen: openWindow, onQuit: () => quit() })),
-    (vm) => JSON.stringify([vm.trayTitle, vm.trayMenu]));
+  const setTray = dedupe((vm) => desktop.tray.set(trayOptions(vm, trayIcon ??= drawTrayIcon(), { onClick: onTrayClick })),
+    (vm) => JSON.stringify([vm.trayTitle, vm.trayTip]));
   const setBadge = dedupe((text) => desktop.app.dock.setBadge(text), String);
   const notice = createNotice(desktop, (next) => {
     Object.assign(features, { notifications: next.notifications, menuBar: next.menuBar });
@@ -165,6 +207,7 @@ export async function boot(root, { defaultRules }) {
   // 창이 남아 있으면(닫기가 막힌 경우) 창을 보이고 Cmd+Q 안내와 다시 시작 버튼을 띄운다.
   const quit = async () => {
     monitor?.stop();
+    Object.assign(win, { mode: 'full', popoverShown: false }); // 다시 시작하면 전체 화면으로
     await attempt('tray.remove', () => desktop.tray.remove());
     setTray.reset();
     await attempt('dock.setBadge', () => desktop.app.dock.setBadge(''));
@@ -183,7 +226,15 @@ export async function boot(root, { defaultRules }) {
     notify: (body) => { if (features.notifications) attempt('notification.show', () => desktop.notification.show({ body })); },
     setTray: (vm) => { if (features.menuBar) attempt('tray.set', () => setTray(vm)); },
     setBadge: (text) => attempt('dock.setBadge', () => setBadge(text)),
-    view: createView(root, notice.el, notice.setMessage),
+    view: (view = createView(root, notice.el, notice.setMessage, {
+      getMode: () => win.mode,
+      popover: {
+        onOpenFull: () => showFull().catch(warn('전체 보기')),
+        onOpenDisk: (id) => { monitor.handlers.onSelectVolume(id); showFull().catch(warn('전체 보기')); },
+        onRescan: () => monitor.handlers.onRescan().catch(warn('다시 스캔')),
+        onQuit: () => quit(),
+      },
+    })),
     trash: (candidates, opts) => trashSelected(candidates, { shell: desktop.shell, fs: desktop.fs, ...opts }),
     reveal: (path) => attempt('showItemInFolder', () => desktop.shell.showItemInFolder(path)),
     onQuit: () => quit(),

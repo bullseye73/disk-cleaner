@@ -5,7 +5,7 @@ export const STYLES = `
   --bg: #f6f7f7; --surface: #ffffff; --ink: #26323A; --muted: #5f6b70; --line: #e2e4e1;
   --accent: #3E8E7E; --accent-strong: #2F7466; --accent-text: #2F7466; --accent-ink: #ffffff; --ok: #3E8E7E; --hover: #eef1ef; --shadow: 0 6px 20px rgba(38,50,58,.14);
   --warn: #E0A458; --danger: #D9707A; --warn-ink: #815318; --danger-ink: #a12b36;
-  --band-xl: #A7C7E7; --band-l: #B5E3D0; --band-m: #F7D9B0; --band-s: #E4DAF3; --band-other: #D9D6CF; --track: #EFEDE8;
+  --band-xl: #A7C7E7; --band-l: #B5E3D0; --band-m: #F7D9B0; --band-s: #E4DAF3; --band-other: #B8BEC6; --track: #ECEAE5;
   --tile-ink: #26323A; --tile-hover: rgba(38,50,58,.07); --tile-sel: #26323A;
   font: 13px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Apple SD Gothic Neo", system-ui, sans-serif;
   color-scheme: light dark;
@@ -15,7 +15,7 @@ export const STYLES = `
     --bg: #171b1e; --surface: #1f2529; --ink: #e6ecea; --muted: #97a3a6; --line: #30393d;
     --accent: #3E8E7E; --accent-strong: #2F7466; --accent-text: #6fbfae; --accent-ink: #ffffff; --ok: #6fbfae; --hover: #283034; --shadow: 0 6px 20px rgba(0,0,0,.5);
     --warn-ink: #E0A458; --danger-ink: #e48c94;
-    --band-xl: #255788; --band-l: #2a6f53; --band-m: #8b560e; --band-s: #522d8b; --band-other: #5b5548; --track: #3c372a;
+    --band-xl: #255788; --band-l: #2a6f53; --band-m: #8b560e; --band-s: #522d8b; --band-other: #76808a; --track: #2d3438;
     --tile-ink: #e6ecea; --tile-hover: rgba(255,255,255,.10); --tile-sel: #e6ecea;
   }
 }
@@ -50,6 +50,7 @@ h2 { font-size: 12px; font-weight: 600; margin: 0 0 6px; }
 .disk-name { font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .disk-cap { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .disk-bus { font-size: 11px; color: var(--muted); }
+.disk-free { display: none; }
 .muted-note { grid-column: 1 / -1; color: var(--muted); text-align: center; margin: 24px 0; }
 
 .arc.band-xl, .swatch.band-xl, .tile.band-xl { fill: var(--band-xl); background: var(--band-xl); }
@@ -149,6 +150,27 @@ h2 { font-size: 12px; font-weight: 600; margin: 0 0 6px; }
 .ex-list { list-style: none; margin: 0; padding: 0; max-height: 120px; overflow-y: auto; }
 .ex { display: flex; align-items: center; gap: 6px; padding: 3px 0; }
 .ex-path { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 메뉴바 팝오버: 도넛이 주인공. 카드 테두리·고르기 표시 없이 도넛만 크게, 요약은 이름-값 두 칸 정렬. */
+.pop-top { min-height: 36px; padding: 4px 14px 4px 80px; border-bottom: 0; }
+.pop-top .app-name { margin-left: auto; color: var(--muted); font-size: 12px; font-weight: 500; }
+.pop { flex: 1; display: flex; flex-direction: column; gap: 14px; padding: 4px 16px 16px; overflow: hidden; }
+.pop-disks { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 4px; }
+.pop .disk, .pop .disk.on { background: none; border-color: transparent; box-shadow: none; padding: 6px 4px 4px; }
+.pop .disk:hover { background: var(--hover); }
+.pop .ring { width: clamp(112px, 80%, 136px); }
+.pop .disk-name { font-size: 13px; margin-top: 2px; }
+.pop .disk-cap { display: none; }
+.pop .disk-free { display: block; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.pop-sum { margin: 0; border-top: 1px solid var(--line); }
+.pop-row { display: flex; align-items: baseline; gap: 12px; padding: 8px 2px; border-bottom: 1px solid var(--line); }
+.pop-row dt { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.pop-row dd { margin: 0 0 0 auto; display: flex; flex-direction: column; align-items: flex-end; min-width: 0; }
+.pop-val { font-weight: 700; font-size: 15px; font-variant-numeric: tabular-nums; }
+.pop-extra { color: var(--muted); font-size: 11.5px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pop-actions { display: flex; gap: 6px; margin-top: auto; }
+.pop-actions .pop-full { flex: 1; width: auto; padding: 8px 10px; font-size: 13px; }
+.pop-actions .ghost { padding: 7px 12px; }
 
 .foot { padding: 4px 16px 6px; border-top: 1px solid var(--line); color: var(--muted); font-size: 11px; text-align: right; font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
