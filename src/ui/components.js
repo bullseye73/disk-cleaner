@@ -197,7 +197,7 @@ export function buildTreemap(tiles, { selectedKey = null, onSelect, onOpen, onRe
       const body = h('button', {
         class: `tile-body${t.drill ? ' drill' : ''}`, type: 'button', title: label,
         'aria-label': t.drill ? `${label}, 폴더` : label, 'aria-pressed': key === sel ? 'true' : 'false',
-        onClick: () => { if (key === sel) open(t); else choose(key); },
+        onClick: () => { if (key !== sel) choose(key); else if (t.drill) open(t); else choose(null); }, // 열 수 없는 타일은 다시 누르면 고르기 해제
       }, showText ? [
         h('span', { class: 'tile-name', text: t.drill ? `${t.name} ›` : t.name }),
         h('span', { class: 'tile-size', text: t.sizeText }),

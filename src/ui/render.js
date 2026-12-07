@@ -70,7 +70,8 @@ export function render(root, vm, handlers) {
   const sz = vm.sizes;
   // 트리맵에서 고른 타일은 같은 폴더를 보는 동안 다시 그려도 남는다. 폴더를 바꾸면 고르지 않은 상태로.
   if (sz && ui.tree.folder !== sz.folder) ui.tree = { folder: sz.folder, key: null };
-  const openFolder = (path) => { ui.entering = true; handlers.onOpenFolder?.(path); };
+  // 폴더를 열면 바로(동기) 다시 그려지므로 그 한 번만 들어가는 움직임을 준다.
+  const openFolder = (path) => { ui.entering = true; try { handlers.onOpenFolder?.(path); } finally { ui.entering = false; } };
   const sizes = sz ? h('section', { class: 'sizes', 'data-region': 'sizes' }, [
     h('h2', { text: sz.title }),
     h('div', { class: 'size-bar' }, [
@@ -92,7 +93,6 @@ export function render(root, vm, handlers) {
       : h('div', { class: 'treemap empty' }, [h('span', { text: sz.status })]),
     bandsRow(sz.bands),
   ]) : null;
-  ui.entering = false;
 
   const input = h('input', { type: 'text', class: 'path-input', placeholder: '~/폴더 경로', value: ui.draft, 'aria-label': '예외로 추가할 경로',
     onInput: (e) => { ui.draft = e.target.value; },

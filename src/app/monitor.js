@@ -146,7 +146,7 @@ export function createMonitor({
 
   async function runTrees() {
     while (treeQueue.length && !s.stopped) {
-      if (scanRun) await scanRun.catch(() => {});
+      while (scanRun) await scanRun.catch(() => {}); // 그사이 새로 시작한 정리 측정도 기다린다.
       const id = treeQueue.shift();
       const vol = s.volumes.find((v) => v.id === id);
       if (!vol || s.stopped) continue; // 그사이 뺀 디스크
@@ -183,9 +183,11 @@ export function createMonitor({
 
   async function runScan() {
     if (s.scanning || s.stopped) return;
-    s.scanning = true;
     view.busy?.(true);
-    if (treeMeasure) await treeMeasure.catch(() => {}); // 트리 측정과 du를 겹쳐 돌리지 않는다.
+    // 트리 측정과 du를 겹쳐 돌리지 않는다. 기다리는 동안은 "스캔 중"으로 치지 않는다(다른 판단을 막지 않게).
+    while (treeMeasure) await treeMeasure.catch(() => {});
+    if (s.stopped) { view.busy?.(false); return; }
+    s.scanning = true;
     const startedAt = now();
     s.lastDuAttemptAt = startedAt;
     try {
