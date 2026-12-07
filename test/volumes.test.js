@@ -75,3 +75,8 @@ test('evaluateVolumeAlerts: 이번 실행에서 처음 본 디스크는 실행 �
   const r3 = evaluateVolumeAlerts(r2.state, [main(91), usb('u1', 'A', 91)], { launched: r2.launched });
   assert.deepEqual(r3.messages, []);
 });
+
+test('externalRows: /Volumes 아래 "."으로 시작하는 경로가 있는 숨은 마운트는 뺀다', () => {
+  const rows = [row('/Volumes/.timemachine/abc/2026-12-07.backup'), row('/Volumes/.hidden'), row('/Volumes/Disk')];
+  assert.deepEqual(externalRows(rows).map((r) => r.mount), ['/Volumes/Disk']);
+});

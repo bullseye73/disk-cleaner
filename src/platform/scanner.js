@@ -10,6 +10,7 @@ const DF_TIMEOUT_MS = 30000;
 const DISKUTIL_TIMEOUT_MS = 10000;
 const TREE_TIMEOUT_MS = 10 * 60e3;
 const DISKUTIL = '/usr/sbin/diskutil';
+const DISKUTIL_RETRY_MS = 5 * 60e3; // 실패한 diskutil은 이만큼 다시 묻지 않는다(망가진 디스크가 매 확인을 늦추지 않게)
 const FIND = '/usr/bin/find';
 const DU = '/usr/bin/du';
 const MAX_DEPTH = 4;
@@ -81,10 +82,11 @@ async function mapLimit(items, limit, fn) {
 const PERMISSION_ERROR = /Operation not permitted|Permission denied/;
 const hasRealError = (stderr) => String(stderr ?? '').split('\n').some((l) => l.trim() && !PERMISSION_ERROR.test(l));
 
-export function createScanner({ childProcess, fs, home, duTimeoutMs = DU_TIMEOUT_MS, treeTimeoutMs = TREE_TIMEOUT_MS }) {
+export function createScanner({ childProcess, fs, home, duTimeoutMs = DU_TIMEOUT_MS, treeTimeoutMs = TREE_TIMEOUT_MS, now = () => Date.now() }) {
   const h = normalizePath(home, home);
   // diskutil 결과 캐시: 장치(df 첫 열)+마운트 → 판별 결과. 꽂혀 있는 동안 바뀌지 않는다. 실패는 담지 않는다.
   const diskInfo = new Map();
+  const diskFailedAt = new Map(); // 같은 키 → 마지막 실패 시각
 
   const safeReaddir = async (p) => {
     try { return await fs.readdir(p); } catch { return null; }
@@ -121,8 +123,10 @@ export function createScanner({ childProcess, fs, home, duTimeoutMs = DU_TIMEOUT
   async function diskutilInfo(row) {
     const key = `${row.device}\n${row.mount}`;
     if (diskInfo.has(key)) return diskInfo.get(key);
+    if (now() - (diskFailedAt.get(key) ?? -Infinity) < DISKUTIL_RETRY_MS) return null;
     const { stdout, code } = await runCommand(childProcess, DISKUTIL, ['info', '-plist', row.mount], { timeoutMs: DISKUTIL_TIMEOUT_MS });
-    if (code !== 0) return null; // 타임아웃·오류: 이번에는 빼고 다음 확인 때 다시 묻는다.
+    if (code !== 0) { diskFailedAt.set(key, now()); return null; } // 타임아웃·오류: 잠시 뒤 다시 묻는다.
+    diskFailedAt.delete(key);
     const info = parseDiskutilInfo(stdout);
     diskInfo.set(key, info);
     return info;
@@ -136,7 +140,7 @@ export function createScanner({ childProcess, fs, home, duTimeoutMs = DU_TIMEOUT
     if (!main) throw new Error('df 출력에서 주 디스크(/System/Volumes/Data)를 찾지 못했습니다');
     const candidates = externalRows(rows);
     const live = new Set(candidates.map((r) => `${r.device}\n${r.mount}`));
-    for (const k of [...diskInfo.keys()]) if (!live.has(k)) diskInfo.delete(k); // 뺀 디스크는 잊는다(장치 번호 재사용 대비).
+    for (const m of [diskInfo, diskFailedAt]) for (const k of [...m.keys()]) if (!live.has(k)) m.delete(k); // 뺀 디스크는 잊는다(장치 번호 재사용 대비).
     const volumes = [main];
     for (const row of candidates) {
       const v = usbVolume(row, await diskutilInfo(row));

@@ -6,6 +6,7 @@ export const MAIN_NAME = 'Macintosh HD';
 export const MAIN_MOUNT = '/System/Volumes/Data';
 const EXTERNAL_PREFIX = '/Volumes/';
 
+const lastSegment = (p) => p.replace(/\/+$/, '').split('/').pop();
 const usageOf = (row) => ({ totalBytes: row.totalBytes, usedBytes: row.usedBytes, availBytes: row.availBytes, percent: row.percent });
 
 // df 줄 목록 중 주 디스크. 없으면 null.
@@ -15,10 +16,10 @@ export function mainVolume(rows) {
 }
 
 // 외장 디스크 후보: /Volumes/<이름> 에 붙은 것만. USB 여부는 diskutil 결과로 따로 확인한다.
+// /Volumes 아래 경로 중 "."으로 시작하는 부분이 있는 숨은 마운트(예: /Volumes/.timemachine/…)는 뺀다.
+const hiddenUnderVolumes = (mount) => mount.slice(EXTERNAL_PREFIX.length).split('/').some((seg) => seg.startsWith('.'));
 export const externalRows = (rows) =>
-  (rows ?? []).filter((r) => r.mount.startsWith(EXTERNAL_PREFIX) && r.mount.length > EXTERNAL_PREFIX.length);
-
-const lastSegment = (p) => p.replace(/\/+$/, '').split('/').pop();
+  (rows ?? []).filter((r) => r.mount.startsWith(EXTERNAL_PREFIX) && r.mount.length > EXTERNAL_PREFIX.length && !hiddenUnderVolumes(r.mount));
 
 // diskutil 결과가 USB일 때만 감시 대상. 이름은 VolumeName(없으면 마운트 마지막 경로), id는 VolumeUUID(없으면 마운트).
 export function usbVolume(row, info) {

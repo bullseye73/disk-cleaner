@@ -65,16 +65,18 @@ test('readVolumes: diskutil 결과는 장치 기준으로 캐시하고, 사라�
   assert.equal(exec.calls.filter((c) => c.cmd !== 'df').length, 3, '두 번째는 캐시');
 });
 
-test('readVolumes: diskutil 실패는 캐시하지 않고 그 디스크만 이번에 뺀다', async () => {
+test('readVolumes: diskutil 실패는 결과로 캐시하지 않고 그 디스크만 이번에 뺀다(잠시 뒤 다시 묻는다)', async () => {
   let fail = true;
+  const clock = { t: 0 };
   const exec = createFakeExec([
     { match: (c) => c === 'df', stdout: DF_OUT },
     { match: (c, a) => c === '/usr/sbin/diskutil' && a[2] === '/Volumes/HDD 1T' && fail, code: 1 },
     { match: (c) => c === '/usr/sbin/diskutil', stdout: plist('USB', null, null) },
   ]);
-  const sc = createScanner({ childProcess: exec, fs: createFakeFs(), home: HOME });
+  const sc = createScanner({ childProcess: exec, fs: createFakeFs(), home: HOME, now: () => clock.t });
   assert.deepEqual((await sc.readVolumes()).map((v) => v.id), ['main', '/Volumes/Recovery', '/Volumes/Image']);
   fail = false;
+  clock.t += 5 * 60e3;
   const again = await sc.readVolumes();
   assert.ok(again.some((v) => v.id === '/Volumes/HDD 1T' && v.name === 'HDD 1T'));
 });
@@ -219,4 +221,22 @@ test('measureTree: 외장 디스크에서 du가 권한 오류 밖의 오류로 �
   assert.equal((await run(`du: ${R}/a/x: Input/output error\n`, { external: true })).partial, true);
   assert.equal((await run(`du: ${R}/.Spotlight-V100: Operation not permitted\n`, { external: true })).partial, false, '권한 오류만이면 완전한 측정');
   assert.equal((await run(`du: ${R}/a/x: Input/output error\n`)).partial, false, '홈(외장 아님)은 종료 코드로 판단하지 않는다');
+});
+
+test('readVolumes: 실패한 diskutil은 5분 동안 다시 묻지 않는다', async () => {
+  const clock = { t: 0 };
+  const exec = createFakeExec([
+    { match: (c) => c === 'df', stdout: DF_OUT },
+    { match: isDiskutil('/Volumes/HDD 1T'), code: 1 },
+    { match: (c) => c === '/usr/sbin/diskutil', stdout: plist('Apple Fabric', 'x', 'y') },
+  ]);
+  const sc = createScanner({ childProcess: exec, fs: createFakeFs(), home: HOME, now: () => clock.t });
+  const hdd = () => exec.calls.filter((c) => c.args[2] === '/Volumes/HDD 1T').length;
+  await sc.readVolumes();
+  clock.t += 60e3;
+  await sc.readVolumes();
+  assert.equal(hdd(), 1);
+  clock.t += 5 * 60e3;
+  await sc.readVolumes();
+  assert.equal(hdd(), 2);
 });
